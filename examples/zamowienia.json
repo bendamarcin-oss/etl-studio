@@ -1,0 +1,29 @@
+{
+  "id": "zamowienia-klientow",
+  "name": "Opłacone zamówienia per klient",
+  "nodes": [
+    {"id": "orders", "type": "source.csv", "config": {"path": "examples/orders.csv"}, "position": {"x": 0, "y": 0}},
+    {"id": "customers", "type": "source.inline", "config": {"rows": [
+      {"customer_id": 10, "name": "Anna"},
+      {"customer_id": 11, "name": "Piotr"},
+      {"customer_id": 12, "name": "Ewa"}
+    ]}, "position": {"x": 0, "y": 160}},
+    {"id": "paid", "type": "transform.filter", "config": {"condition": "status = 'paid'"}, "position": {"x": 240, "y": 0}},
+    {"id": "join", "type": "transform.join", "config": {"left_on": ["customer_id"]}, "position": {"x": 480, "y": 80}},
+    {"id": "per_customer", "type": "transform.aggregate", "config": {
+      "group_by": ["name"],
+      "aggregations": [
+        {"name": "orders", "expression": "count(*)"},
+        {"name": "total", "expression": "sum(amount)"}
+      ]
+    }, "position": {"x": 720, "y": 80}},
+    {"id": "out", "type": "target.sqlite", "config": {"database": "out/dwh.sqlite", "table": "sales_by_customer", "mode": "replace"}, "position": {"x": 960, "y": 80}}
+  ],
+  "edges": [
+    {"from": "orders.out", "to": "paid.in"},
+    {"from": "paid.out", "to": "join.left"},
+    {"from": "customers.out", "to": "join.right"},
+    {"from": "join.out", "to": "per_customer.in"},
+    {"from": "per_customer.out", "to": "out.in"}
+  ]
+}
