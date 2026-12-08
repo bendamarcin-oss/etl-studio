@@ -20,6 +20,9 @@ class FakeSMTP:
     def __exit__(self, *a):
         return False
 
+    def close(self):
+        pass
+
     def starttls(self, context=None):
         self.log.append("starttls")
 
@@ -110,3 +113,58 @@ def test_api(tmp_path):
     assert client.put("/api/notifications", json=body).json()["enabled"] is True
     assert client.post("/api/notifications/test", json=body).json()["ok"] is True
     assert SENT[-1]["subject"] == "[ETL Studio] Test powiadomień"
+
+
+def test_smtp_disconnect_gives_hint(monkeypatch):
+    import smtplib
+
+    import pytest
+
+    from etl_studio.connections import SmtpConnection
+
+    class Dropping:
+        def __init__(self, *a, **k):
+            raise smtplib.SMTPServerDisconnected("Connection unexpectedly closed")
+
+    monkeypatch.setattr(smtplib, "SMTP", Dropping)
+    conn = SmtpConnection(host="smtp.example.com", port=587, from_address="a@b.c")
+    with pytest.raises(ConnectionError, match="port 587 = STARTTLS"):
+        conn.send(["x@y.z"], "s", "b")
+
+
+def test_port_465_uses_ssl(monkeypatch):
+    import smtplib
+
+    from etl_studio.connections import SmtpConnection
+
+    used = []
+
+    class Fake:
+        def __init__(self, *a, **k):
+            used.append(type(self).__name__)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def starttls(self, **k):
+            raise AssertionError("STARTTLS na 465")
+
+        def login(self, *a):
+            pass
+
+        def send_message(self, m):
+            pass
+
+        def close(self):
+            pass
+
+    class SSLFake(Fake):
+        pass
+
+    monkeypatch.setattr(smtplib, "SMTP", Fake)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", SSLFake)
+    SmtpConnection(host="h", port=465, security="starttls", from_address="a@b.c", username="u", password="p").send(["x@y.z"], "s", "b")
+    assert used == ["SSLFake"]

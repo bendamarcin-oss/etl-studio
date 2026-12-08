@@ -151,9 +151,44 @@ class SmtpConnection(BaseModel):
     )
     from_address: str = Field(title="Nadawca (adres e-mail)")
 
-    def send(self, to: list[str], subject: str, body: str) -> None:
+    def open(self, timeout: int = 30):
+        """Połączenie z serwerem po szyfrowaniu i logowaniu. Błędy z podpowiedzią po polsku."""
         import smtplib
         import ssl
+
+        ctx = ssl.create_default_context()
+        # Port 465 to zawsze SSL od pierwszego bajtu; STARTTLS na nim kończy się zerwaniem połączenia.
+        security = "ssl" if self.port == 465 and self.security == "starttls" else self.security
+        try:
+            if security == "ssl":
+                server = smtplib.SMTP_SSL(self.host, self.port, timeout=timeout, context=ctx)
+            else:
+                server = smtplib.SMTP(self.host, self.port, timeout=timeout)
+            try:
+                if security == "starttls":
+                    server.starttls(context=ctx)
+                if self.username:
+                    server.login(self.username, self.password or "")
+            except BaseException:
+                server.close()
+                raise
+            return server
+        except smtplib.SMTPServerDisconnected as e:
+            raise ConnectionError(
+                f"Serwer {self.host}:{self.port} zerwał połączenie ({e}). Zwykle to niezgodność portu i szyfrowania: "
+                "port 587 = STARTTLS, port 465 = SSL. Sprawdź też, czy antywirus lub firma nie blokuje poczty wychodzącej."
+            ) from e
+        except smtplib.SMTPAuthenticationError as e:
+            raise ConnectionError(
+                f"Serwer odrzucił login lub hasło ({e.smtp_code}). Gmail i Outlook z weryfikacją dwuetapową "
+                "wymagają hasła aplikacji zamiast zwykłego hasła."
+            ) from e
+        except smtplib.SMTPNotSupportedError as e:
+            raise ConnectionError(
+                "Serwer nie obsługuje STARTTLS na tym porcie: spróbuj szyfrowania SSL (port 465) albo „none”."
+            ) from e
+
+    def send(self, to: list[str], subject: str, body: str) -> None:
         from email.message import EmailMessage
 
         msg = EmailMessage()
@@ -161,18 +196,8 @@ class SmtpConnection(BaseModel):
         msg["To"] = ", ".join(to)
         msg["Subject"] = subject
         msg.set_content(body)
-        ctx = ssl.create_default_context()
-        if self.security == "ssl":
-            server = smtplib.SMTP_SSL(self.host, self.port, timeout=30, context=ctx)
-        else:
-            server = smtplib.SMTP(self.host, self.port, timeout=30)
-        with server:
-            if self.security == "starttls":
-                server.starttls(context=ctx)
-            if self.username:
-                server.login(self.username, self.password or "")
+        with self.open() as server:
             server.send_message(msg)
-
 
 Connection = Annotated[Union[SqlConnection, HttpConnection, SmtpConnection], Field(discriminator="kind")]
 _adapter: TypeAdapter[Connection] = TypeAdapter(Connection)

@@ -198,20 +198,8 @@ def create_app(
             raise HTTPException(404, "Nie ma takiego połączenia") from None
         try:
             if conn.kind == "smtp":
-                import smtplib
-                import ssl
-
-                ctx = ssl.create_default_context()
-                srv = (
-                    smtplib.SMTP_SSL(conn.host, conn.port, timeout=15, context=ctx)
-                    if conn.security == "ssl"
-                    else smtplib.SMTP(conn.host, conn.port, timeout=15)
-                )
-                with srv:
-                    if conn.security == "starttls":
-                        srv.starttls(context=ctx)
-                    if conn.username:
-                        srv.login(conn.username, conn.password or "")
+                with conn.open(timeout=15):
+                    pass
                 return {"ok": True, "message": "Logowanie do serwera SMTP udane"}
             if conn.kind == "sql":
                 import sqlalchemy as sa
