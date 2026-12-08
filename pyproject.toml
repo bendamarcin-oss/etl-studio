@@ -15,6 +15,7 @@ dependencies = [
     "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",
     "pymssql>=2.4.7",
+    "pyodbc>=5.5.0",
     "selectolax>=1.0.2",
     "sqlalchemy>=2.1.10",
     "tzdata>=2026.6",
