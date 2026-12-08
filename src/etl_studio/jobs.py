@@ -242,7 +242,7 @@ class Runner:
         run_id = job["id"]
         try:
             flow = Flow.load(self.flows_dir / f"{job['flow_id']}.json")
-            result = engine.run(flow, connections=self.connections)
+            result = engine.run(flow, connections=self.connections, flows_dir=self.flows_dir)
             failed = next((n for n in result.nodes if n.status == "failed"), None)
             self.jobs.finish(
                 run_id,

@@ -27,7 +27,7 @@ def test_components_have_schemas(client):
 
 def test_save_load_list(client):
     assert client.put("/api/flows/demo", json=FLOW).status_code == 200
-    assert client.get("/api/flows").json() == [{"id": "demo", "name": "Demo"}]
+    assert client.get("/api/flows").json() == [{"id": "demo", "name": "Demo", "kind": "data"}]
     loaded = client.get("/api/flows/demo").json()
     assert loaded["edges"] == [{"from": "src.out", "to": "flt.in"}]
     assert loaded["nodes"][1]["position"] == {"x": 200, "y": 0}

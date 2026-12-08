@@ -9,6 +9,7 @@ export function prepareForm(
   schema: Record<string, unknown>,
   connections: Record<string, ConnectionData>,
   title = 'Konfiguracja',
+  flows: string[] = [],
 ): { schema: RJSFSchema; uiSchema: UiSchema } {
   const props = (schema.properties ?? {}) as Record<string, Prop>
   const newProps: Record<string, Prop> = {}
@@ -25,6 +26,10 @@ export function prepareForm(
       const { anyOf: _anyOf, ...rest } = p
       p = { ...rest, type: 'string', enum: names.length ? names : [''] }
       if (!names.length) p.description = `Brak połączeń typu ${kind.toUpperCase()}. Dodaj je w panelu Połączenia.`
+    }
+    if (p['x-flow-ref']) {
+      p = { ...p, type: 'string', enum: flows.length ? flows : [''] }
+      if (!flows.length) p.description = 'Brak zapisanych przepływów.'
     }
     if (p.format === 'textarea') uiSchema[name] = { 'ui:widget': 'textarea', 'ui:options': { rows: 5 } }
     if (p.format === 'password') uiSchema[name] = { 'ui:widget': 'password' }

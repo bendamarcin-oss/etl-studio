@@ -15,6 +15,7 @@ class Category(str, Enum):
     SOURCE = "source"
     TRANSFORM = "transform"
     TARGET = "target"
+    TASK = "task"  # krok przepływu sterowania
 
 
 class Component:

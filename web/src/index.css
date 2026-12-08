@@ -134,3 +134,19 @@ input.narrow { width: 140px; }
 .notify-panel > label { display: block; font-size: 12px; color: #57606a; margin-bottom: 8px; }
 .notify-panel > label input:not([type='checkbox']), .notify-panel > label select { display: block; width: 100%; margin-top: 2px; }
 .notify-panel > label.check { display: flex; gap: 6px; align-items: center; color: #24292f; font-size: 13px; }
+.params-panel .param-row { display: flex; gap: 4px; margin-bottom: 4px; }
+.params-panel .param-row input { flex: 1; min-width: 0; }
+.params-panel .hint-top { margin-top: 16px; }
+.edge-panel > label { display: block; font-size: 12px; color: #57606a; margin: 8px 0; }
+.edge-panel > label input, .edge-panel > label select { display: block; width: 100%; margin-top: 2px; }
+.etl-node.cat-task { border-top-color: #bf8700; }
+.etl-node.status-skipped { opacity: 0.55; }
+.palette-item.cat-task { border-left-color: #bf8700; }
+.react-flow__handle.outcome-ok { background: #1a7f37; }
+.react-flow__handle.outcome-error { background: #cf222e; }
+.react-flow__handle.outcome-done { background: #0969da; }
+.react-flow__edge.edge-ok .react-flow__edge-path { stroke: #1a7f37; stroke-width: 2; }
+.react-flow__edge.edge-error .react-flow__edge-path { stroke: #cf222e; stroke-width: 2; }
+.react-flow__edge.edge-done .react-flow__edge-path { stroke: #0969da; stroke-width: 2; }
+.kind-badge { font-size: 11px; padding: 2px 6px; border-radius: 10px; background: #fff8c5; color: #7d4e00; }
+.kind-badge.data { background: #ddf4ff; color: #0a3069; }
