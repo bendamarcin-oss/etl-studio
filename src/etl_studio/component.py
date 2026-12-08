@@ -30,6 +30,8 @@ class Component:
     description: ClassVar[str] = ""
     Config: ClassVar[type[BaseModel]]
     inputs: ClassVar[tuple[str, ...]] = ()
+    # Wejścia, których nie trzeba podłączać (np. kolejne wejścia „Union”).
+    optional_inputs: ClassVar[tuple[str, ...]] = ()
     outputs: ClassVar[tuple[str, ...]] = ()
 
     def __init__(self, config: dict[str, Any], context: "RunContext | None" = None):
@@ -49,6 +51,7 @@ class Component:
             "title": cls.title,
             "description": cls.description,
             "inputs": list(cls.inputs),
+            "optionalInputs": list(cls.optional_inputs),
             "outputs": list(cls.outputs),
             "configSchema": cls.Config.model_json_schema(),
         }

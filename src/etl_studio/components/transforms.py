@@ -124,3 +124,187 @@ class Aggregate(Component):
         lf = inputs["in"]
         out = lf.group_by(c.group_by, maintain_order=True).agg(aggs) if c.group_by else lf.select(aggs)
         return {"out": out}
+
+
+class SortKey(BaseModel):
+    model_config = {"title": "Klucz sortowania"}
+
+    column: str = Field(title="Kolumna")
+    descending: bool = Field(False, title="Malejąco")
+
+
+@register
+class Sort(Component):
+    type = "transform.sort"
+    category = Category.TRANSFORM
+    title = "Sortowanie"
+    inputs = ("in",)
+    outputs = ("out",)
+
+    class Config(BaseModel):
+        keys: list[SortKey] = Field(title="Sortuj według", min_length=1)
+        nulls_last: bool = Field(True, title="Puste wartości na końcu")
+
+    def execute(self, inputs):
+        c = self.config
+        return {
+            "out": inputs["in"].sort(
+                [k.column for k in c.keys],
+                descending=[k.descending for k in c.keys],
+                nulls_last=c.nulls_last,
+                maintain_order=True,
+            )
+        }
+
+
+@register
+class Distinct(Component):
+    type = "transform.distinct"
+    category = Category.TRANSFORM
+    title = "Usuwanie duplikatów"
+    description = "Zostawia jeden wiersz na każdą kombinację wskazanych kolumn (puste = wszystkie kolumny)."
+    inputs = ("in",)
+    outputs = ("out",)
+
+    class Config(BaseModel):
+        columns: list[str] = Field(default_factory=list, title="Kolumny")
+        keep: Literal["first", "last"] = Field("first", title="Który wiersz zostawić")
+
+    def execute(self, inputs):
+        c = self.config
+        return {"out": inputs["in"].unique(subset=c.columns or None, keep=c.keep, maintain_order=True)}
+
+
+@register
+class ConditionalSplit(Component):
+    type = "transform.split"
+    category = Category.TRANSFORM
+    title = "Podział warunkowy"
+    description = "Wiersze spełniające warunek idą na wyjście „match”, pozostałe (także NULL) na „rest”."
+    inputs = ("in",)
+    outputs = ("match", "rest")
+
+    class Config(BaseModel):
+        condition: str = Field(title="Warunek SQL", description="np. amount >= 100 AND country = 'PL'")
+
+    def execute(self, inputs):
+        cond = pl.sql_expr(self.config.condition).fill_null(False)
+        lf = inputs["in"]
+        return {"match": lf.filter(cond), "rest": lf.filter(~cond)}
+
+
+@register
+class Lookup(Component):
+    type = "transform.lookup"
+    category = Category.TRANSFORM
+    title = "Lookup"
+    description = (
+        "Dopisuje kolumny z tabeli referencyjnej po kluczu. Wiersze bez dopasowania idą na wyjście "
+        "„no_match” (jak Lookup w SSIS). Duplikaty klucza w referencji: brany pierwszy wiersz."
+    )
+    inputs = ("in", "ref")
+    outputs = ("match", "no_match")
+
+    class Config(BaseModel):
+        keys: list[str] = Field(title="Kolumny klucza (wejście)", min_length=1)
+        ref_keys: list[str] | None = Field(None, title="Kolumny klucza (referencja)", description="Puste = takie same")
+        columns: list[str] = Field(default_factory=list, title="Kolumny do dopisania", description="Puste = wszystkie")
+
+    def execute(self, inputs):
+        c = self.config
+        ref_keys = c.ref_keys or c.keys
+        if len(ref_keys) != len(c.keys):
+            raise ValueError("Liczba kolumn klucza w wejściu i referencji musi być taka sama")
+        ref = inputs["ref"]
+        if c.columns:
+            ref = ref.select([*ref_keys, *[col for col in c.columns if col not in ref_keys]])
+        ref = ref.unique(subset=ref_keys, keep="first", maintain_order=True)
+        lf = inputs["in"]
+        return {
+            "match": lf.join(ref, left_on=c.keys, right_on=ref_keys, how="inner", maintain_order="left"),
+            "no_match": lf.join(ref, left_on=c.keys, right_on=ref_keys, how="anti", maintain_order="left"),
+        }
+
+
+@register
+class Union(Component):
+    type = "transform.union"
+    category = Category.TRANSFORM
+    title = "Union (scalanie)"
+    description = "Łączy wiersze z 2–4 wejść. Brakujące kolumny są uzupełniane wartościami NULL."
+    inputs = ("in1", "in2", "in3", "in4")
+    optional_inputs = ("in3", "in4")
+    outputs = ("out",)
+
+    class Config(BaseModel):
+        source_column: str | None = Field(
+            None, title="Kolumna ze źródłem", description="Opcjonalnie: nazwa kolumny z nazwą wejścia"
+        )
+
+    def execute(self, inputs):
+        frames = []
+        for port in self.inputs:
+            if port in inputs:
+                lf = inputs[port]
+                if self.config.source_column:
+                    lf = lf.with_columns(pl.lit(port).alias(self.config.source_column))
+                frames.append(lf)
+        return {"out": pl.concat(frames, how="diagonal_relaxed")}
+
+
+CAST_TYPES = {
+    "tekst": pl.String,
+    "liczba całkowita": pl.Int64,
+    "liczba dziesiętna": pl.Float64,
+    "logiczna": pl.Boolean,
+    "data": pl.Date,
+    "data i czas": pl.Datetime,
+}
+
+
+class CastColumn(BaseModel):
+    model_config = {"title": "Konwersja"}
+
+    column: str = Field(title="Kolumna")
+    to: Literal["tekst", "liczba całkowita", "liczba dziesiętna", "logiczna", "data", "data i czas"] = Field(
+        title="Typ docelowy"
+    )
+    format: str | None = Field(
+        None, title="Format daty", description="Dla tekstu na datę, np. %d.%m.%Y albo %Y-%m-%d %H:%M"
+    )
+    decimal_comma: bool = Field(False, title="Przecinek dziesiętny", description="Np. 12,50 → 12.5")
+
+
+@register
+class Cast(Component):
+    type = "transform.cast"
+    category = Category.TRANSFORM
+    title = "Konwersja typów"
+    description = "Zmienia typy kolumn, np. tekst ze strony na liczbę albo datę."
+    inputs = ("in",)
+    outputs = ("out",)
+
+    class Config(BaseModel):
+        columns: list[CastColumn] = Field(title="Kolumny", min_length=1)
+        strict: bool = Field(
+            False, title="Błąd przy nieudanej konwersji", description="Wyłączone: wartość, której nie da się zamienić, staje się NULL"
+        )
+
+    def execute(self, inputs):
+        c = self.config
+        exprs = []
+        for col in c.columns:
+            target = CAST_TYPES[col.to]
+            e = pl.col(col.column)
+            if col.decimal_comma and target in (pl.Float64, pl.Int64):
+                e = e.cast(pl.String).str.replace_all(r"[\s ]", "").str.replace(",", ".")
+            if target in (pl.Date, pl.Datetime) and col.format:
+                e = e.cast(pl.String).str.strptime(target, col.format, strict=c.strict)
+            elif target in (pl.Float64, pl.Int64) and col.decimal_comma:
+                e = e.cast(pl.Float64, strict=c.strict)
+                if target is pl.Int64:
+                    e = e.cast(pl.Int64, strict=c.strict)
+            else:
+                e = e.cast(target, strict=c.strict)
+            exprs.append(e.alias(col.column))
+        return {"out": inputs["in"].with_columns(exprs)}

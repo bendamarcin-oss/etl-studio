@@ -95,7 +95,7 @@ def validate(flow: Flow, connections: ConnectionStore | None = None) -> list[Pro
 
     for node_id, cls in classes.items():
         for port in cls.inputs:
-            if (node_id, port) not in connected_inputs:
+            if port not in cls.optional_inputs and (node_id, port) not in connected_inputs:
                 problems.append(Problem(node_id, f"Niepodłączone wejście {port!r}"))
 
     try:
@@ -135,7 +135,7 @@ def run(flow: Flow, *, keep_outputs: bool = False, connections: ConnectionStore 
         t0 = time.perf_counter()
         try:
             component = cls(node.config, context)
-            inputs = {p: results[incoming[(node_id, p)]].lazy() for p in cls.inputs}
+            inputs = {p: results[incoming[(node_id, p)]].lazy() for p in cls.inputs if (node_id, p) in incoming}
             outputs = component.execute(inputs)
             for port, lf in outputs.items():
                 df = lf.collect()
