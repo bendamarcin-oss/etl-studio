@@ -1,5 +1,6 @@
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import time
@@ -58,5 +59,10 @@ def postgres(tmp_path_factory):
         pytest.skip("PostgreSQL nie wystartował")
     time.sleep(0.5)
     yield {"dialect": "postgresql", "host": "127.0.0.1", "port": port, "database": "postgres", "username": "etl"}
-    proc.terminate()
-    proc.wait(timeout=10)
+    # SIGINT = szybkie zamknięcie; SIGTERM czeka, aż klienci z puli połączeń się rozłączą.
+    proc.send_signal(signal.SIGINT)
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()

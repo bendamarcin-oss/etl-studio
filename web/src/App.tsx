@@ -20,6 +20,7 @@ import { api, type Category, type ComponentInfo, type ConnectionData, type Probl
 import { ConnectionEditor, type EditingConnection } from './ConnectionEditor'
 import { prepareForm } from './schema'
 import { DataPreview } from './DataPreview'
+import { NotificationsPanel } from './NotificationsPanel'
 import { RunsPanel } from './RunsPanel'
 import { ComponentsContext, EtlNode } from './EtlNode'
 import { nextNodeId, toCanvas, toFlow, type EtlNode as EtlNodeType } from './convert'
@@ -58,6 +59,7 @@ function Editor() {
   const [connTypes, setConnTypes] = useState<Record<string, Record<string, unknown>>>({})
   const [editingConn, setEditingConn] = useState<EditingConnection | null>(null)
   const [showRuns, setShowRuns] = useState(false)
+  const [showNotify, setShowNotify] = useState(false)
   const [runsKey, setRunsKey] = useState(0)
 
   const byType = useMemo(() => Object.fromEntries(components.map((c) => [c.type, c])), [components])
@@ -75,17 +77,26 @@ function Editor() {
     if (id) {
       setEditingConn(null)
       setShowRuns(false)
+      setShowNotify(false)
     }
   }
   const openConnection = (editing: EditingConnection) => {
     setSelectedId(null)
     setShowRuns(false)
+    setShowNotify(false)
     setEditingConn(editing)
   }
   const openRuns = () => {
     setSelectedId(null)
     setEditingConn(null)
+    setShowNotify(false)
     setShowRuns(true)
+  }
+  const openNotify = () => {
+    setSelectedId(null)
+    setEditingConn(null)
+    setShowRuns(false)
+    setShowNotify(true)
   }
 
   // Każda zmiana przepływu unieważnia wynik ostatniego przebiegu i walidacji.
@@ -273,6 +284,9 @@ function Editor() {
           <button onClick={openRuns} disabled={busy}>
             Historia i harmonogram
           </button>
+          <button onClick={openNotify} disabled={busy}>
+            Powiadomienia
+          </button>
           <span className="message">{message}</span>
         </header>
 
@@ -315,6 +329,9 @@ function Editor() {
               </button>
               <button onClick={() => openConnection({ name: '', data: { kind: 'http', auth: 'none' }, isNew: true })}>
                 + HTTP
+              </button>
+              <button onClick={() => openConnection({ name: '', data: { kind: 'smtp', port: 587, security: 'starttls' }, isNew: true })}>
+                + SMTP
               </button>
             </div>
           </section>
@@ -364,7 +381,9 @@ function Editor() {
               </ul>
             </div>
           )}
-          {showRuns ? (
+          {showNotify ? (
+            <NotificationsPanel connections={connections} onClose={() => setShowNotify(false)} />
+          ) : showRuns ? (
             <RunsPanel key={flowId} flowId={flowId} refreshKey={runsKey} />
           ) : editingConn ? (
             <ConnectionEditor
