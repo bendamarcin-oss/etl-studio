@@ -1,0 +1,123 @@
+"""API dla edytora wizualnego (FastAPI).
+
+Przepływy trzymane są jako pliki JSON w katalogu ``ETL_FLOWS_DIR`` (domyślnie ``./flows``).
+Uruchomienie jest synchroniczne; kolejka zadań i worker to etap 3.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import engine, registry
+from .model import Flow
+
+PREVIEW_ROWS = 100
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
+class FlowSummary(BaseModel):
+    id: str
+    name: str | None = None
+
+
+def create_app(flows_dir: str | Path | None = None, static_dir: str | Path | None = None) -> FastAPI:
+    flows = Path(flows_dir or os.environ.get("ETL_FLOWS_DIR", "flows"))
+    flows.mkdir(parents=True, exist_ok=True)
+    app = FastAPI(title="ETL Studio")
+
+    def path_for(flow_id: str) -> Path:
+        if not _ID.match(flow_id):
+            raise HTTPException(400, "Niepoprawny identyfikator przepływu (litery, cyfry, - i _)")
+        return flows / f"{flow_id}.json"
+
+    @app.get("/api/components")
+    def components() -> list[dict[str, Any]]:
+        return [c.describe() for c in registry.all_components()]
+
+    @app.get("/api/flows")
+    def list_flows() -> list[FlowSummary]:
+        out = []
+        for p in sorted(flows.glob("*.json")):
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                out.append(FlowSummary(id=p.stem, name=data.get("name")))
+            except (OSError, ValueError):
+                continue
+        return out
+
+    @app.get("/api/flows/{flow_id}")
+    def get_flow(flow_id: str) -> Flow:
+        p = path_for(flow_id)
+        if not p.exists():
+            raise HTTPException(404, "Nie ma takiego przepływu")
+        return Flow.load(p)
+
+    @app.put("/api/flows/{flow_id}")
+    def save_flow(flow_id: str, flow: Flow) -> Flow:
+        p = path_for(flow_id)
+        if flow.id != flow_id:
+            raise HTTPException(400, "Identyfikator w treści różni się od adresu")
+        p.write_text(flow.model_dump_json(by_alias=True, indent=2, exclude_none=True), encoding="utf-8")
+        return flow
+
+    @app.post("/api/validate")
+    def validate(flow: Flow) -> dict[str, Any]:
+        return {"problems": [{"node": p.node, "message": p.message} for p in engine.validate(flow)]}
+
+    @app.post("/api/run")
+    def run(flow: Flow) -> dict[str, Any]:
+        try:
+            result = engine.run(flow, keep_outputs=True)
+        except engine.FlowInvalid as e:
+            return {
+                "ok": False,
+                "problems": [{"node": p.node, "message": p.message} for p in e.problems],
+                "nodes": [],
+                "previews": {},
+            }
+        previews = {
+            ref: {
+                "columns": [{"name": n, "type": str(t)} for n, t in df.schema.items()],
+                "rows": json.loads(df.head(PREVIEW_ROWS).write_json()),
+                "total": df.height,
+            }
+            for ref, df in result.outputs.items()
+        }
+        return {
+            "ok": result.ok,
+            "problems": [],
+            "nodes": [n.__dict__ for n in result.nodes],
+            "previews": previews,
+        }
+
+    static = Path(static_dir) if static_dir else Path(__file__).resolve().parents[2] / "web" / "dist"
+    if static.is_dir():
+        app.mount("/assets", StaticFiles(directory=static / "assets"), name="assets")
+
+        @app.get("/{_path:path}", include_in_schema=False)
+        def spa(_path: str) -> FileResponse:
+            return FileResponse(static / "index.html")
+
+    return app
+
+
+def serve() -> None:
+    import argparse
+
+    import uvicorn
+
+    parser = argparse.ArgumentParser(prog="etl-studio-server")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--flows", default=None, help="Katalog z przepływami (domyślnie ./flows)")
+    args = parser.parse_args()
+    uvicorn.run(create_app(args.flows), host=args.host, port=args.port)

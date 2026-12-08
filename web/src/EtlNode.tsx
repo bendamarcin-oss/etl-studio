@@ -1,0 +1,56 @@
+import { Handle, Position, type NodeProps } from '@xyflow/react'
+import { createContext, useContext } from 'react'
+import type { ComponentInfo } from './api'
+import type { EtlNode as EtlNodeType } from './convert'
+
+export const ComponentsContext = createContext<Record<string, ComponentInfo>>({})
+
+const CATEGORY_LABEL = { source: 'Źródło', transform: 'Transformacja', target: 'Cel' } as const
+
+/** Węzeł na kanwie: nazwa komponentu, identyfikator, porty i stan po przebiegu. */
+export function EtlNode({ id, data, selected }: NodeProps<EtlNodeType>) {
+  const info = useContext(ComponentsContext)[data.type]
+  const inputs = info?.inputs ?? []
+  const outputs = info?.outputs ?? []
+  const status = data.problems?.length ? 'invalid' : (data.stats?.status ?? 'idle')
+  const category = info?.category ?? 'transform'
+
+  return (
+    <div className={`etl-node cat-${category} status-${status} ${selected ? 'selected' : ''}`}>
+      <div className="etl-node-cat">{CATEGORY_LABEL[category]}</div>
+      <div className="etl-node-title">{info?.title ?? data.type}</div>
+      <div className="etl-node-id">{id}</div>
+      {data.stats && (
+        <div className="etl-node-stats">
+          {data.stats.status === 'ok' && `${data.stats.seconds.toFixed(3)} s`}
+          {data.stats.status === 'failed' && 'Błąd'}
+          {data.stats.status === 'skipped' && 'Pominięty'}
+        </div>
+      )}
+      {inputs.map((port, i) => (
+        <Handle
+          key={port}
+          id={port}
+          type="target"
+          position={Position.Left}
+          style={{ top: `${((i + 1) * 100) / (inputs.length + 1)}%` }}
+          title={port}
+        >
+          {inputs.length > 1 && <span className="port-label port-in">{port}</span>}
+        </Handle>
+      ))}
+      {outputs.map((port, i) => (
+        <Handle
+          key={port}
+          id={port}
+          type="source"
+          position={Position.Right}
+          style={{ top: `${((i + 1) * 100) / (outputs.length + 1)}%` }}
+          title={port}
+        >
+          {outputs.length > 1 && <span className="port-label port-out">{port}</span>}
+        </Handle>
+      ))}
+    </div>
+  )
+}

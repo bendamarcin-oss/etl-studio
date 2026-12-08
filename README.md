@@ -5,17 +5,45 @@ Aplikacja do budowania przepływów ETL z komponentów na kanwie (w stylu SSIS):
 
 Koncepcja i architektura: dokument „Koncepcja: wizualny edytor przepływów ETL”.
 
-## Stan: etap 0
+## Stan: etap 1
 
-Model przepływu w JSON i silnik uruchamiany z linii poleceń. Edytor wizualny (React Flow) to etap 1.
+- Etap 0: model przepływu w JSON i silnik uruchamiany z linii poleceń.
+- Etap 1: edytor wizualny w przeglądarce (React Flow) i API serwera (FastAPI).
+
+### Edytor
 
 ```bash
 uv sync
+cd web && npm install && npm run build && cd ..
+uv run etl-studio-server --flows examples   # http://127.0.0.1:8000
+```
+
+W edytorze: przeciągnij komponent z palety na kanwę, połącz porty, kliknij węzeł i ustaw
+konfigurację w panelu po prawej. „Sprawdź” waliduje przepływ, „Uruchom” wykonuje go i pokazuje
+liczbę wierszy na każdym połączeniu; kliknięcie połączenia otwiera podgląd danych (do 100 wierszy).
+Przepływy zapisują się jako pliki JSON w katalogu podanym w `--flows` (domyślnie `./flows`).
+
+Tryb deweloperski z przeładowaniem: `uv run etl-studio-server` w jednym terminalu i
+`cd web && npm run dev` w drugim (Vite przekierowuje `/api` na port 8000).
+
+### Linia poleceń
+
+```bash
 uv run etl-studio validate examples/zamowienia.json
 uv run etl-studio run examples/zamowienia.json
 uv run etl-studio components   # komponenty i ich JSON Schema (dla edytora)
 uv run pytest
 ```
+
+### API
+
+| Metoda | Ścieżka | Opis |
+| --- | --- | --- |
+| GET | `/api/components` | komponenty, porty i JSON Schema konfiguracji |
+| GET | `/api/flows` | lista zapisanych przepływów |
+| GET / PUT | `/api/flows/{id}` | odczyt i zapis przepływu |
+| POST | `/api/validate` | walidacja przepływu bez uruchamiania |
+| POST | `/api/run` | uruchomienie, statystyki węzłów i podgląd danych na portach |
 
 ## Model przepływu
 
