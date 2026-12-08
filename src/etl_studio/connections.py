@@ -138,12 +138,52 @@ class HttpConnection(BaseModel):
         return self.base_url.rstrip("/") + "/" + url.lstrip("/")
 
 
-Connection = Annotated[Union[SqlConnection, HttpConnection], Field(discriminator="kind")]
+class SmtpConnection(BaseModel):
+    """Serwer poczty do powiadomień."""
+
+    kind: Literal["smtp"] = "smtp"
+    host: str = Field(title="Serwer SMTP", description="np. smtp.gmail.com, smtp.office365.com")
+    port: int = Field(587, title="Port")
+    security: Literal["starttls", "ssl", "none"] = Field("starttls", title="Szyfrowanie")
+    username: str | None = Field(None, title="Użytkownik")
+    password: str | None = Field(
+        None, title="Hasło", description="Dla Gmaila: hasło aplikacji", json_schema_extra={"format": "password"}
+    )
+    from_address: str = Field(title="Nadawca (adres e-mail)")
+
+    def send(self, to: list[str], subject: str, body: str) -> None:
+        import smtplib
+        import ssl
+        from email.message import EmailMessage
+
+        msg = EmailMessage()
+        msg["From"] = self.from_address
+        msg["To"] = ", ".join(to)
+        msg["Subject"] = subject
+        msg.set_content(body)
+        ctx = ssl.create_default_context()
+        if self.security == "ssl":
+            server = smtplib.SMTP_SSL(self.host, self.port, timeout=30, context=ctx)
+        else:
+            server = smtplib.SMTP(self.host, self.port, timeout=30)
+        with server:
+            if self.security == "starttls":
+                server.starttls(context=ctx)
+            if self.username:
+                server.login(self.username, self.password or "")
+            server.send_message(msg)
+
+
+Connection = Annotated[Union[SqlConnection, HttpConnection, SmtpConnection], Field(discriminator="kind")]
 _adapter: TypeAdapter[Connection] = TypeAdapter(Connection)
 
 
 def connection_schemas() -> dict[str, Any]:
-    return {"sql": SqlConnection.model_json_schema(), "http": HttpConnection.model_json_schema()}
+    return {
+        "sql": SqlConnection.model_json_schema(),
+        "http": HttpConnection.model_json_schema(),
+        "smtp": SmtpConnection.model_json_schema(),
+    }
 
 
 class ConnectionStore:
@@ -174,7 +214,7 @@ class ConnectionStore:
     def names(self) -> list[str]:
         return sorted(self._read())
 
-    def get(self, name: str) -> SqlConnection | HttpConnection:
+    def get(self, name: str) -> SqlConnection | HttpConnection | SmtpConnection:
         raw = self._read().get(name)
         if raw is None:
             raise KeyError(f"Nie ma połączenia {name!r}")

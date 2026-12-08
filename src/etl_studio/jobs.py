@@ -14,6 +14,7 @@ import threading
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -220,8 +221,16 @@ class JobStore:
 class Runner:
     """Wykonuje zadania z kolejki (worker) i pilnuje harmonogramów (scheduler)."""
 
-    def __init__(self, jobs: JobStore, flows_dir: Path, connections: ConnectionStore, poll_s: float = 2.0):
+    def __init__(
+        self,
+        jobs: JobStore,
+        flows_dir: Path,
+        connections: ConnectionStore,
+        poll_s: float = 2.0,
+        on_finished: Callable[[dict[str, Any]], Any] | None = None,
+    ):
         self.jobs, self.flows_dir, self.connections, self.poll_s = jobs, Path(flows_dir), connections, poll_s
+        self.on_finished = on_finished
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
 
@@ -248,6 +257,10 @@ class Runner:
         except Exception as e:  # noqa: BLE001
             log.exception("Przebieg %s zakończony wyjątkiem", run_id)
             self.jobs.finish(run_id, False, error=f"{type(e).__name__}: {e}")
+        if self.on_finished is not None:
+            finished = self.jobs.get_run(run_id)
+            if finished is not None:
+                self.on_finished(finished)
         return run_id
 
     def _worker_loop(self) -> None:

@@ -23,6 +23,7 @@ from contextlib import asynccontextmanager
 
 from . import engine, registry
 from .jobs import DEFAULT_TZ, JobStore, Runner
+from .notify import NotificationSettings, Notifier
 from .connections import ConnectionStore, connection_schemas
 from .model import Flow
 
@@ -54,7 +55,8 @@ def create_app(
     store = ConnectionStore(flows / ".etl" / "connections.json")
     db_url = database_url or os.environ.get("ETL_DATABASE_URL") or f"sqlite:///{(flows / '.etl' / 'etl.db').resolve()}"
     jobs = JobStore(db_url)
-    runner = Runner(jobs, flows, store)
+    notifier = Notifier(flows / ".etl" / "notifications.json", store)
+    runner = Runner(jobs, flows, store, on_finished=notifier.run_finished)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -66,6 +68,7 @@ def create_app(
     app = FastAPI(title="ETL Studio", lifespan=lifespan)
     app.state.jobs = jobs
     app.state.runner = runner
+    app.state.notifier = notifier
 
     def path_for(flow_id: str) -> Path:
         if not _ID.match(flow_id):
@@ -144,6 +147,25 @@ def create_app(
         path_for(flow_id)
         return {"ok": jobs.delete_schedule(flow_id)}
 
+    @app.get("/api/notifications")
+    def get_notifications() -> NotificationSettings:
+        return notifier.load()
+
+    @app.put("/api/notifications")
+    def put_notifications(settings: NotificationSettings) -> NotificationSettings:
+        try:
+            return notifier.save(settings)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.post("/api/notifications/test")
+    def test_notifications(settings: NotificationSettings) -> dict[str, Any]:
+        try:
+            notifier.send_test(settings)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": f"{type(e).__name__}: {e}"}
+        return {"ok": True, "message": f"Wysłano do: {', '.join(settings.recipients)}"}
+
     @app.get("/api/connection-types")
     def connection_types() -> dict[str, Any]:
         return connection_schemas()
@@ -175,6 +197,22 @@ def create_app(
         except KeyError:
             raise HTTPException(404, "Nie ma takiego połączenia") from None
         try:
+            if conn.kind == "smtp":
+                import smtplib
+                import ssl
+
+                ctx = ssl.create_default_context()
+                srv = (
+                    smtplib.SMTP_SSL(conn.host, conn.port, timeout=15, context=ctx)
+                    if conn.security == "ssl"
+                    else smtplib.SMTP(conn.host, conn.port, timeout=15)
+                )
+                with srv:
+                    if conn.security == "starttls":
+                        srv.starttls(context=ctx)
+                    if conn.username:
+                        srv.login(conn.username, conn.password or "")
+                return {"ok": True, "message": "Logowanie do serwera SMTP udane"}
             if conn.kind == "sql":
                 import sqlalchemy as sa
 

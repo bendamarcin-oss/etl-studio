@@ -57,7 +57,7 @@ def test_run_invalid_returns_problems(client):
 
 
 def test_connections_api(client):
-    assert set(client.get("/api/connection-types").json()) == {"sql", "http"}
+    assert set(client.get("/api/connection-types").json()) == {"sql", "http", "smtp"}
     r = client.put("/api/connections/db", json={"kind": "sql", "dialect": "sqlite", "database": ":memory:", "password": "x"})
     assert r.status_code == 200 and r.json()["password"] == "********"
     assert client.post("/api/connections/db/test").json()["ok"] is True

@@ -4,6 +4,8 @@ import { useState } from 'react'
 import { api, type ConnectionData } from './api'
 import { prepareForm } from './schema'
 
+const KIND_TITLES: Record<string, string> = { sql: 'Baza SQL', http: 'API / WWW (HTTP)', smtp: 'Poczta (SMTP)' }
+
 export interface EditingConnection {
   name: string
   data: ConnectionData
@@ -24,7 +26,7 @@ export function ConnectionEditor({ editing, types, onSaved, onDeleted, onCancel 
   const [data, setData] = useState<ConnectionData>(editing.data)
   const [status, setStatus] = useState<{ ok: boolean; message: string } | null>(null)
   const [busy, setBusy] = useState(false)
-  const { schema, uiSchema } = prepareForm(types[data.kind] ?? {}, {}, data.kind === 'sql' ? 'Baza SQL' : 'API / WWW (HTTP)')
+  const { schema, uiSchema } = prepareForm(types[data.kind] ?? {}, {}, KIND_TITLES[data.kind] ?? data.kind)
 
   const act = async (fn: () => Promise<void>) => {
     setBusy(true)

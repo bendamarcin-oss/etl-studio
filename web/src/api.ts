@@ -99,7 +99,17 @@ export interface Schedule {
   last_run_at: string | null
 }
 
-export type ConnectionData = Record<string, unknown> & { kind: 'sql' | 'http' }
+export type ConnectionData = Record<string, unknown> & { kind: 'sql' | 'http' | 'smtp' }
+
+export interface NotificationSettings {
+  enabled: boolean
+  smtp_connection: string | null
+  recipients: string[]
+  on_failure: boolean
+  on_success: boolean
+  only_scheduled: boolean
+  app_url: string | null
+}
 
 export const api = {
   enqueueRun: (flowId: string) => call<RunRecord>('POST', `/api/flows/${encodeURIComponent(flowId)}/runs`),
@@ -115,6 +125,10 @@ export const api = {
   deleteConnection: (name: string) => call<{ ok: boolean }>('DELETE', `/api/connections/${encodeURIComponent(name)}`),
   testConnection: (name: string) =>
     call<{ ok: boolean; message: string }>('POST', `/api/connections/${encodeURIComponent(name)}/test`),
+  notifications: () => call<NotificationSettings>('GET', '/api/notifications'),
+  saveNotifications: (s: NotificationSettings) => call<NotificationSettings>('PUT', '/api/notifications', s),
+  testNotifications: (s: NotificationSettings) =>
+    call<{ ok: boolean; message: string }>('POST', '/api/notifications/test', s),
   components: () => call<ComponentInfo[]>('GET', '/api/components'),
   listFlows: () => call<{ id: string; name?: string }[]>('GET', '/api/flows'),
   getFlow: (id: string) => call<Flow>('GET', `/api/flows/${encodeURIComponent(id)}`),

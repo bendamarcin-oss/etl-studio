@@ -139,3 +139,34 @@ Kolejka to tabela `runs` w bazie metadanych (domyślnie SQLite `.etl/etl.db`, al
 przez `ETL_DATABASE_URL`). Worker pobiera zadania atomowym `UPDATE`, scheduler co 15 s dodaje
 do kolejki przepływy z harmonogramów, których termin minął. Liczba równoległych przebiegów:
 `--workers N`.
+
+## Powiadomienia e-mail
+
+1. W panelu „Połączenia” kliknij „+ SMTP” i podaj serwer poczty (np. Gmail: `smtp.gmail.com`,
+   port 587, STARTTLS, hasło aplikacji; Outlook/Microsoft 365: `smtp.office365.com`, port 587).
+   Przycisk „Testuj” sprawdza logowanie.
+2. Na pasku kliknij „Powiadomienia”, zaznacz „Włączone”, wybierz połączenie, wpisz odbiorców
+   i kiedy wysyłać (błąd, sukces, tylko przebiegi z harmonogramu). „Wyślij testowy” wysyła próbny mail.
+
+Mail przychodzi po każdym przebiegu w tle (ręcznym „Uruchom w tle” albo z harmonogramu) i zawiera
+status oraz liczbę wierszy i czas każdego kroku. Ustawienia: `<katalog przepływów>/.etl/notifications.json`.
+Błąd wysyłki nie przerywa pracy serwera, trafia do logu.
+
+## Autostart na Windows
+
+Serwer może startować sam przy logowaniu do Windows, bez okna konsoli. Rejestruje się jako zadanie
+„ETL Studio” w Harmonogramie zadań, na Twoim koncie (więc logowanie Windows do SQL Server działa).
+Zadanie restartuje serwer co minutę, jeśli ten padnie. W PowerShell, w katalogu projektu:
+
+```powershell
+uv run etl-studio-service install --flows D:\ETL\flows
+uv run etl-studio-service status
+```
+
+Pozostałe polecenia: `start`, `stop`, `uninstall`. Opcja `--port` zmienia port (domyślnie 8765).
+`--at-startup` uruchamia serwer już przy starcie systemu, także bez logowania: wymaga PowerShell
+uruchomionego jako administrator i pyta o hasło konta Windows. `--print` tylko pokazuje skrypt.
+
+Logi: `<katalog przepływów>\.etl\logs\server.log` (rotowane, 5 plików po 5 MB). Ten sam tryb
+z logiem do pliku daje `uv run etl-studio-service run --flows ...` na każdym systemie.
+Na Linuksie i macOS do pracy ciągłej użyj Dockera (`docker compose up -d`).
