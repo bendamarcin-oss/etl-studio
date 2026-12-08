@@ -1,0 +1,87 @@
+// Typy i wywołania API serwera (src/etl_studio/server.py).
+
+export type Category = 'source' | 'transform' | 'target'
+
+export interface ComponentInfo {
+  type: string
+  category: Category
+  title: string
+  description: string
+  inputs: string[]
+  outputs: string[]
+  configSchema: Record<string, unknown>
+}
+
+export interface FlowNode {
+  id: string
+  type: string
+  config: Record<string, unknown>
+  position?: { x: number; y: number }
+}
+
+export interface FlowEdge {
+  from: string
+  to: string
+}
+
+export interface Flow {
+  id: string
+  name?: string
+  nodes: FlowNode[]
+  edges: FlowEdge[]
+}
+
+export interface Problem {
+  node: string | null
+  message: string
+}
+
+export interface NodeStats {
+  node: string
+  type: string
+  status: 'pending' | 'ok' | 'failed' | 'skipped'
+  seconds: number
+  rows_out: Record<string, number>
+  error: string | null
+}
+
+export interface Preview {
+  columns: { name: string; type: string }[]
+  rows: Record<string, unknown>[]
+  total: number
+}
+
+export interface RunResponse {
+  ok: boolean
+  problems: Problem[]
+  nodes: NodeStats[]
+  previews: Record<string, Preview>
+}
+
+async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (!res.ok) {
+    let detail = res.statusText
+    try {
+      const data = await res.json()
+      detail = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail)
+    } catch {
+      /* odpowiedź bez JSON */
+    }
+    throw new Error(`${res.status}: ${detail}`)
+  }
+  return res.json() as Promise<T>
+}
+
+export const api = {
+  components: () => call<ComponentInfo[]>('GET', '/api/components'),
+  listFlows: () => call<{ id: string; name?: string }[]>('GET', '/api/flows'),
+  getFlow: (id: string) => call<Flow>('GET', `/api/flows/${encodeURIComponent(id)}`),
+  saveFlow: (flow: Flow) => call<Flow>('PUT', `/api/flows/${encodeURIComponent(flow.id)}`, flow),
+  validate: (flow: Flow) => call<{ problems: Problem[] }>('POST', '/api/validate', flow),
+  run: (flow: Flow) => call<RunResponse>('POST', '/api/run', flow),
+}
