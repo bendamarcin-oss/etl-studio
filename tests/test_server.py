@@ -54,3 +54,14 @@ def test_run_invalid_returns_problems(client):
     res = client.post("/api/run", json=bad).json()
     assert not res["ok"]
     assert any("Niepodłączone" in p["message"] for p in res["problems"])
+
+
+def test_connections_api(client):
+    assert set(client.get("/api/connection-types").json()) == {"sql", "http"}
+    r = client.put("/api/connections/db", json={"kind": "sql", "dialect": "sqlite", "database": ":memory:", "password": "x"})
+    assert r.status_code == 200 and r.json()["password"] == "********"
+    assert client.post("/api/connections/db/test").json()["ok"] is True
+    assert client.put("/api/connections/bad name", json={"kind": "sql", "dialect": "sqlite", "database": "x"}).status_code == 400
+    assert client.delete("/api/connections/db").json() == {"ok": True}
+    assert client.get("/api/connections").json() == {}
+    assert client.get("/api/flows").json() == []  # plik połączeń nie jest przepływem

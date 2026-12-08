@@ -1,0 +1,177 @@
+"""Menedżer połączeń: dane dostępu zapisane raz i używane w wielu przepływach.
+
+Sekrety (hasła, tokeny) są szyfrowane kluczem Fernet z ``ETL_SECRET_KEY`` albo
+z pliku ``.secret.key`` tworzonego automatycznie obok pliku połączeń.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import Annotated, Any, Literal, Union
+
+from cryptography.fernet import Fernet, InvalidToken
+from pydantic import BaseModel, Field, TypeAdapter
+
+MASK = "********"
+SECRET_FIELDS = ("password", "token", "api_key")
+_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+SQL_DRIVERS = {"postgresql": "postgresql+psycopg", "mssql": "mssql+pymssql", "sqlite": "sqlite"}
+
+
+class SqlConnection(BaseModel):
+    kind: Literal["sql"] = "sql"
+    dialect: Literal["postgresql", "mssql", "sqlite"] = Field(title="Baza danych")
+    host: str | None = Field(None, title="Host")
+    port: int | None = Field(None, title="Port")
+    database: str = Field(title="Baza (dla SQLite: ścieżka do pliku)")
+    username: str | None = Field(None, title="Użytkownik")
+    password: str | None = Field(None, title="Hasło", json_schema_extra={"format": "password"})
+    options: dict[str, str] = Field(default_factory=dict, title="Dodatkowe parametry URL")
+
+    def url(self):
+        from sqlalchemy import URL
+
+        if self.dialect == "sqlite":  # SQLite: tylko ścieżka do pliku
+            return URL.create("sqlite", database=self.database, query=self.options)
+        return URL.create(
+            SQL_DRIVERS[self.dialect],
+            username=self.username,
+            password=self.password,
+            host=self.host,
+            port=self.port,
+            database=self.database,
+            query=self.options,
+        )
+
+    def engine(self):
+        from sqlalchemy import create_engine
+
+        return create_engine(self.url())
+
+
+class HttpConnection(BaseModel):
+    kind: Literal["http"] = "http"
+    base_url: str = Field(title="Adres bazowy", description="np. https://api.example.com/v1")
+    auth: Literal["none", "bearer", "basic", "api_key"] = Field("none", title="Uwierzytelnianie")
+    username: str | None = Field(None, title="Użytkownik (basic)")
+    password: str | None = Field(None, title="Hasło (basic)", json_schema_extra={"format": "password"})
+    token: str | None = Field(None, title="Token (bearer)", json_schema_extra={"format": "password"})
+    api_key: str | None = Field(None, title="Klucz API", json_schema_extra={"format": "password"})
+    api_key_header: str = Field("X-API-Key", title="Nagłówek klucza API")
+    headers: dict[str, str] = Field(default_factory=dict, title="Dodatkowe nagłówki")
+
+    def request_headers(self) -> dict[str, str]:
+        h = dict(self.headers)
+        if self.auth == "bearer" and self.token:
+            h["Authorization"] = f"Bearer {self.token}"
+        elif self.auth == "api_key" and self.api_key:
+            h[self.api_key_header] = self.api_key
+        return h
+
+    def basic_auth(self) -> tuple[str, str] | None:
+        if self.auth == "basic" and self.username:
+            return (self.username, self.password or "")
+        return None
+
+    def resolve(self, url: str) -> str:
+        if url.startswith(("http://", "https://")):
+            return url
+        return self.base_url.rstrip("/") + "/" + url.lstrip("/")
+
+
+Connection = Annotated[Union[SqlConnection, HttpConnection], Field(discriminator="kind")]
+_adapter: TypeAdapter[Connection] = TypeAdapter(Connection)
+
+
+def connection_schemas() -> dict[str, Any]:
+    return {"sql": SqlConnection.model_json_schema(), "http": HttpConnection.model_json_schema()}
+
+
+class ConnectionStore:
+    """Połączenia w pliku JSON, sekrety zaszyfrowane."""
+
+    def __init__(self, path: str | Path, key: str | bytes | None = None):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._fernet = Fernet(key or os.environ.get("ETL_SECRET_KEY") or self._key_file())
+
+    def _key_file(self) -> bytes:
+        kf = self.path.parent / ".secret.key"
+        if not kf.exists():
+            kf.write_bytes(Fernet.generate_key())
+            kf.chmod(0o600)
+        return kf.read_bytes().strip()
+
+    def _read(self) -> dict[str, dict[str, Any]]:
+        if not self.path.exists():
+            return {}
+        return json.loads(self.path.read_text(encoding="utf-8"))
+
+    def _write(self, data: dict[str, dict[str, Any]]) -> None:
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(self.path)
+
+    def names(self) -> list[str]:
+        return sorted(self._read())
+
+    def get(self, name: str) -> SqlConnection | HttpConnection:
+        raw = self._read().get(name)
+        if raw is None:
+            raise KeyError(f"Nie ma połączenia {name!r}")
+        raw = dict(raw)
+        for f in SECRET_FIELDS:
+            if raw.get(f):
+                try:
+                    raw[f] = self._fernet.decrypt(raw[f].encode()).decode()
+                except InvalidToken:
+                    raise ValueError(f"Nie można odszyfrować sekretu połączenia {name!r} (inny klucz?)") from None
+        return _adapter.validate_python(raw)
+
+    def list_masked(self) -> dict[str, dict[str, Any]]:
+        out = {}
+        for name, raw in self._read().items():
+            out[name] = {k: (MASK if k in SECRET_FIELDS and v else v) for k, v in raw.items()}
+        return out
+
+    def save(self, name: str, data: dict[str, Any]) -> None:
+        if not _NAME.match(name):
+            raise ValueError("Niepoprawna nazwa połączenia (litery, cyfry, - i _)")
+        all_ = self._read()
+        old = all_.get(name, {})
+        data = dict(data)
+        for f in SECRET_FIELDS:
+            if data.get(f) == MASK:  # bez zmiany sekretu
+                data[f] = old.get(f)
+                continue
+            if data.get(f):
+                data[f] = self._fernet.encrypt(str(data[f]).encode()).decode()
+        # walidacja bez sekretów (te są już zaszyfrowane, ale typ to dalej str)
+        model = _adapter.validate_python(data)
+        all_[name] = model.model_dump(exclude_none=True)
+        self._write(all_)
+
+    def delete(self, name: str) -> None:
+        all_ = self._read()
+        if all_.pop(name, None) is None:
+            raise KeyError(f"Nie ma połączenia {name!r}")
+        self._write(all_)
+
+
+class RunContext:
+    """Kontekst przebiegu przekazywany komponentom."""
+
+    def __init__(self, connections: ConnectionStore | None = None):
+        self._connections = connections
+
+    def connection(self, name: str, kind: str):
+        if self._connections is None:
+            raise ValueError("Brak menedżera połączeń w tym uruchomieniu")
+        conn = self._connections.get(name)
+        if conn.kind != kind:
+            raise ValueError(f"Połączenie {name!r} jest typu {conn.kind!r}, oczekiwano {kind!r}")
+        return conn

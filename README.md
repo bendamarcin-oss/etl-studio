@@ -5,10 +5,11 @@ Aplikacja do budowania przepływów ETL z komponentów na kanwie (w stylu SSIS):
 
 Koncepcja i architektura: dokument „Koncepcja: wizualny edytor przepływów ETL”.
 
-## Stan: etap 1
+## Stan: etap 2
 
 - Etap 0: model przepływu w JSON i silnik uruchamiany z linii poleceń.
 - Etap 1: edytor wizualny w przeglądarce (React Flow) i API serwera (FastAPI).
+- Etap 2: menedżer połączeń, bazy SQL (PostgreSQL, SQL Server, SQLite), strony WWW, Excel.
 
 ### Edytor
 
@@ -42,6 +43,8 @@ uv run pytest
 | GET | `/api/components` | komponenty, porty i JSON Schema konfiguracji |
 | GET | `/api/flows` | lista zapisanych przepływów |
 | GET / PUT | `/api/flows/{id}` | odczyt i zapis przepływu |
+| GET / PUT / DELETE | `/api/connections[/{name}]` | połączenia (sekrety maskowane) |
+| POST | `/api/connections/{name}/test` | test połączenia |
 | POST | `/api/validate` | walidacja przepływu bez uruchamiania |
 | POST | `/api/run` | uruchomienie, statystyki węzłów i podgląd danych na portach |
 
@@ -56,17 +59,29 @@ Przepływ to graf: `nodes` (komponent + konfiguracja + pozycja na kanwie) i `edg
 | --- | --- | --- |
 | `source.inline` | źródło | → out |
 | `source.csv` | źródło | → out |
-| `source.rest` | źródło (paginacja page/cursor, ponowienia przy 429/5xx) | → out |
+| `source.excel` | źródło (arkusz .xlsx) | → out |
+| `source.rest` | źródło (paginacja page/cursor, ponowienia przy 429/5xx, opcjonalne połączenie HTTP) | → out |
+| `source.web` | źródło (selektory CSS, link „następna strona”, opcjonalne połączenie HTTP) | → out |
+| `source.sql` | źródło (tabela albo zapytanie, połączenie SQL) | → out |
 | `transform.filter` | transformacja (warunek SQL) | in → out |
 | `transform.select` | transformacja (wybór, zmiana nazw) | in → out |
 | `transform.derive` | transformacja (kolumny wyliczane SQL) | in → out |
 | `transform.join` | transformacja | left, right → out |
 | `transform.aggregate` | transformacja (group by + agregaty SQL) | in → out |
 | `target.csv`, `target.parquet` | cel | in → |
-| `target.sqlite` | cel (append/replace/upsert) | in → |
+| `target.sql` | cel (append/replace/upsert po kluczu, tworzy tabelę, połączenie SQL) | in → |
+| `target.sqlite` | cel bez połączenia, do szybkich testów | in → |
 
 Nowy komponent = klasa dziedzicząca po `Component` z modelem `Config` (pydantic → JSON Schema
 dla formularza w edytorze), portami i metodą `execute`, oznaczona `@register`.
+
+## Połączenia
+
+Dane dostępu do baz (`sql`: PostgreSQL, SQL Server, SQLite) i API/stron (`http`: adres bazowy,
+bearer, basic, klucz API) zapisuje się raz w panelu „Połączenia” i wskazuje w komponentach.
+Plik: `<katalog przepływów>/.etl/connections.json`. Hasła i tokeny są szyfrowane kluczem
+z `ETL_SECRET_KEY` albo z pliku `.etl/.secret.key` (tworzony automatycznie, chroń go jak hasło).
+API zwraca sekrety jako `********`.
 
 ## Silnik
 

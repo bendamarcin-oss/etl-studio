@@ -1,3 +1,3 @@
 """Wbudowane komponenty. Import modułu rejestruje komponenty."""
 
-from . import sources, targets, transforms  # noqa: F401
+from . import sources, sql, targets, transforms, web  # noqa: F401

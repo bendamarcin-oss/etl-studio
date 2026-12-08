@@ -5,10 +5,16 @@ description = "Wizualne przepływy ETL: silnik i model przepływu"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "cryptography>=51.0.1",
     "fastapi>=0.165.2",
+    "fastexcel>=0.22.0",
     "httpx>=0.29.0",
     "polars>=2.2.0",
+    "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",
+    "pymssql>=2.4.7",
+    "selectolax>=1.0.2",
+    "sqlalchemy>=2.1.10",
     "uvicorn[standard]>=0.56.0",
 ]
 
@@ -25,4 +31,5 @@ dev = [
     "httpx>=0.29.0",
     "pytest>=9.2.0",
     "respx>=0.23.1",
+    "xlsxwriter>=3.3.5",
 ]
