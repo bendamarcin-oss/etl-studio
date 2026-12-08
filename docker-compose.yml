@@ -1,0 +1,20 @@
+# Uruchomienie: docker compose up -d   →   http://localhost:8765
+services:
+  etl-studio:
+    build: .
+    ports:
+      - "8765:8765"
+    volumes:
+      - ./data:/data          # przepływy, połączenia, historia przebiegów
+    environment:
+      # Klucz do szyfrowania haseł w połączeniach. Bez niego tworzony jest plik data/.etl/.secret.key.
+      # ETL_SECRET_KEY: "<wynik: uv run python -c \"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\">"
+      # Historia i harmonogramy w PostgreSQL zamiast SQLite:
+      # ETL_DATABASE_URL: postgresql+psycopg://etl:etl@db:5432/etl
+      TZ: Europe/Warsaw
+    restart: unless-stopped
+
+  # db:
+  #   image: postgres:17
+  #   environment: { POSTGRES_USER: etl, POSTGRES_PASSWORD: etl, POSTGRES_DB: etl }
+  #   volumes: [ "./pgdata:/var/lib/postgresql/data" ]

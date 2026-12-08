@@ -20,6 +20,7 @@ import { api, type Category, type ComponentInfo, type ConnectionData, type Probl
 import { ConnectionEditor, type EditingConnection } from './ConnectionEditor'
 import { prepareForm } from './schema'
 import { DataPreview } from './DataPreview'
+import { RunsPanel } from './RunsPanel'
 import { ComponentsContext, EtlNode } from './EtlNode'
 import { nextNodeId, toCanvas, toFlow, type EtlNode as EtlNodeType } from './convert'
 
@@ -56,6 +57,8 @@ function Editor() {
   const [connections, setConnections] = useState<Record<string, ConnectionData>>({})
   const [connTypes, setConnTypes] = useState<Record<string, Record<string, unknown>>>({})
   const [editingConn, setEditingConn] = useState<EditingConnection | null>(null)
+  const [showRuns, setShowRuns] = useState(false)
+  const [runsKey, setRunsKey] = useState(0)
 
   const byType = useMemo(() => Object.fromEntries(components.map((c) => [c.type, c])), [components])
 
@@ -69,11 +72,20 @@ function Editor() {
   const reloadConnections = () => api.connections().then(setConnections)
   const selectNode = (id: string | null) => {
     setSelectedId(id)
-    if (id) setEditingConn(null)
+    if (id) {
+      setEditingConn(null)
+      setShowRuns(false)
+    }
   }
   const openConnection = (editing: EditingConnection) => {
     setSelectedId(null)
+    setShowRuns(false)
     setEditingConn(editing)
+  }
+  const openRuns = () => {
+    setSelectedId(null)
+    setEditingConn(null)
+    setShowRuns(true)
   }
 
   // Każda zmiana przepływu unieważnia wynik ostatniego przebiegu i walidacji.
@@ -185,6 +197,16 @@ function Editor() {
       setMessage(`Zapisano „${flowName}”.`)
     })
 
+  const runInBackground = () =>
+    withBusy(async () => {
+      await api.saveFlow(currentFlow())
+      setFlows(await api.listFlows())
+      const run = await api.enqueueRun(flowId)
+      openRuns()
+      setRunsKey((k) => k + 1)
+      setMessage(`Zapisano i dodano przebieg #${run.id} do kolejki.`)
+    })
+
   const validate = () =>
     withBusy(async () => {
       const { problems: p } = await api.validate(currentFlow())
@@ -244,6 +266,12 @@ function Editor() {
           </button>
           <button onClick={execute} disabled={busy || nodes.length === 0} className="primary">
             {busy ? 'Pracuję…' : 'Uruchom'}
+          </button>
+          <button onClick={runInBackground} disabled={busy || nodes.length === 0} title="Zapisuje przepływ i uruchamia go w tle">
+            Uruchom w tle
+          </button>
+          <button onClick={openRuns} disabled={busy}>
+            Historia i harmonogram
           </button>
           <span className="message">{message}</span>
         </header>
@@ -335,7 +363,9 @@ function Editor() {
               </ul>
             </div>
           )}
-          {editingConn ? (
+          {showRuns ? (
+            <RunsPanel key={flowId} flowId={flowId} refreshKey={runsKey} />
+          ) : editingConn ? (
             <ConnectionEditor
               key={editingConn.name + String(editingConn.isNew)}
               editing={editingConn}

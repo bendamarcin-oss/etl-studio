@@ -5,29 +5,50 @@ Aplikacja do budowania przepływów ETL z komponentów na kanwie (w stylu SSIS):
 
 Koncepcja i architektura: dokument „Koncepcja: wizualny edytor przepływów ETL”.
 
-## Stan: etap 2
+## Szybki start (Windows, macOS, Linux)
 
-- Etap 0: model przepływu w JSON i silnik uruchamiany z linii poleceń.
-- Etap 1: edytor wizualny w przeglądarce (React Flow) i API serwera (FastAPI).
-- Etap 2: menedżer połączeń, bazy SQL (PostgreSQL, SQL Server, SQLite), strony WWW, Excel.
+Wystarczą **Git** i **uv** ([instalacja](https://docs.astral.sh/uv/getting-started/installation/)).
+Edytor jest już zbudowany w paczce, więc Node.js nie jest potrzebny.
 
-### Edytor
-
-```bash
+```powershell
+git clone https://github.com/bendamarcin-oss/etl-studio
+cd etl-studio
 uv sync
-cd web && npm install && npm run build && cd ..
-uv run etl-studio-server --flows examples   # http://127.0.0.1:8000
+uv run etl-studio-server --flows examples
 ```
 
-W edytorze: przeciągnij komponent z palety na kanwę, połącz porty, kliknij węzeł i ustaw
-konfigurację w panelu po prawej. „Sprawdź” waliduje przepływ, „Uruchom” wykonuje go i pokazuje
-liczbę wierszy na każdym połączeniu; kliknięcie połączenia otwiera podgląd danych (do 100 wierszy).
-Przepływy zapisują się jako pliki JSON w katalogu podanym w `--flows` (domyślnie `./flows`).
+Otwórz http://127.0.0.1:8765. Inny port: `--port 5050`. Przepływy, połączenia i historia
+zapisują się w katalogu z `--flows` (domyślnie `./flows`), dane robocze w jego podkatalogu `.etl`.
 
-Tryb deweloperski z przeładowaniem: `uv run etl-studio-server` w jednym terminalu i
-`cd web && npm run dev` w drugim (Vite przekierowuje `/api` na port 8000).
+### Docker
 
-### Linia poleceń
+```bash
+docker compose up -d      # http://localhost:8765, dane w ./data
+```
+
+## Co potrafi
+
+- **Etap 0:** model przepływu w JSON i silnik uruchamiany z linii poleceń.
+- **Etap 1:** edytor wizualny (React Flow): paleta, kanwa, formularze z JSON Schema, liczniki wierszy, podgląd danych.
+- **Etap 2:** menedżer połączeń, bazy SQL (PostgreSQL, SQL Server, SQLite), strony WWW, Excel.
+- **Etap 3:** przebiegi w tle (kolejka i worker), harmonogram cron w strefie Europe/Warsaw, historia przebiegów, Docker, CI.
+
+W edytorze: „Uruchom” wykonuje przepływ od razu i pokazuje dane na połączeniach (do testów).
+„Uruchom w tle” zapisuje przepływ i dodaje go do kolejki. „Historia i harmonogram” pokazuje
+przebiegi (status, czas, wiersze na węzłach, błędy) i pozwala ustawić harmonogram, np.
+`30 7 * * 1-5` = w dni robocze o 7:30.
+
+Harmonogram działa, dopóki działa serwer (`etl-studio-server`). Po restarcie przebiegi
+przerwane w trakcie są oznaczane jako nieudane, a zaległe terminy uruchamiane raz.
+
+## Rozwój edytora
+
+Kod edytora jest w `web/` (wymaga Node.js 22+). Tryb deweloperski: `uv run etl-studio-server`
+w jednym terminalu i `npm run dev` w `web/` w drugim (Vite przekierowuje `/api` na port 8765).
+Po zmianach uruchom `npm run build` w `web/`: wynik trafia do `src/etl_studio/static`
+i trzeba go zatwierdzić w repozytorium (CI to sprawdza).
+
+## Linia poleceń
 
 ```bash
 uv run etl-studio validate examples/zamowienia.json
@@ -36,7 +57,7 @@ uv run etl-studio components   # komponenty i ich JSON Schema (dla edytora)
 uv run pytest
 ```
 
-### API
+## API
 
 | Metoda | Ścieżka | Opis |
 | --- | --- | --- |
@@ -46,7 +67,10 @@ uv run pytest
 | GET / PUT / DELETE | `/api/connections[/{name}]` | połączenia (sekrety maskowane) |
 | POST | `/api/connections/{name}/test` | test połączenia |
 | POST | `/api/validate` | walidacja przepływu bez uruchamiania |
-| POST | `/api/run` | uruchomienie, statystyki węzłów i podgląd danych na portach |
+| POST | `/api/run` | uruchomienie od razu, statystyki węzłów i podgląd danych na portach |
+| POST | `/api/flows/{id}/runs` | dodanie zapisanego przepływu do kolejki |
+| GET | `/api/runs?flow_id=` , `/api/runs/{id}` | historia przebiegów |
+| GET / PUT / DELETE | `/api/flows/{id}/schedule` | harmonogram (`cron`, `timezone`, `enabled`) |
 
 ## Model przepływu
 
@@ -89,3 +113,10 @@ API zwraca sekrety jako `********`.
 2. Kolejność topologiczna.
 3. Dane płyną jako `polars.LazyFrame`; wynik każdego portu jest materializowany, co daje
    liczbę wierszy na każdym połączeniu. Błąd komponentu kończy przebieg, kolejne węzły są pomijane.
+
+## Przebiegi w tle
+
+Kolejka to tabela `runs` w bazie metadanych (domyślnie SQLite `.etl/etl.db`, albo PostgreSQL
+przez `ETL_DATABASE_URL`). Worker pobiera zadania atomowym `UPDATE`, scheduler co 15 s dodaje
+do kolejki przepływy z harmonogramów, których termin minął. Liczba równoległych przebiegów:
+`--workers N`.

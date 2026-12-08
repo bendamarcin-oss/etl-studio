@@ -10,7 +10,7 @@ from cryptography.fernet import Fernet
 
 from etl_studio.connections import ConnectionStore
 
-PG_BIN = Path("/usr/lib/postgresql/16/bin")
+PG_BINS = sorted(Path("/usr/lib/postgresql").glob("*/bin/initdb"), reverse=True)
 
 
 @pytest.fixture
@@ -27,7 +27,7 @@ def _free_port() -> int:
 @pytest.fixture(scope="session")
 def postgres(tmp_path_factory):
     """Tymczasowy serwer PostgreSQL, jeśli są binaria (inaczej test jest pomijany)."""
-    initdb = shutil.which("initdb") or (PG_BIN / "initdb" if (PG_BIN / "initdb").exists() else None)
+    initdb = shutil.which("initdb") or (PG_BINS[0] if PG_BINS else None)
     if not initdb:
         pytest.skip("Brak PostgreSQL w systemie")
     bindir = Path(initdb).parent

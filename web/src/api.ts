@@ -77,9 +77,36 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
   return res.json() as Promise<T>
 }
 
+export interface RunRecord {
+  id: number
+  flow_id: string
+  trigger: 'manual' | 'schedule'
+  status: 'queued' | 'running' | 'ok' | 'failed'
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  error: string | null
+  nodes: NodeStats[]
+}
+
+export interface Schedule {
+  flow_id: string
+  cron: string
+  timezone: string
+  enabled: boolean
+  next_run_at: string | null
+  last_run_at: string | null
+}
+
 export type ConnectionData = Record<string, unknown> & { kind: 'sql' | 'http' }
 
 export const api = {
+  enqueueRun: (flowId: string) => call<RunRecord>('POST', `/api/flows/${encodeURIComponent(flowId)}/runs`),
+  runs: (flowId: string) => call<RunRecord[]>('GET', `/api/runs?flow_id=${encodeURIComponent(flowId)}&limit=30`),
+  schedule: (flowId: string) => call<Schedule | null>('GET', `/api/flows/${encodeURIComponent(flowId)}/schedule`),
+  saveSchedule: (flowId: string, body: { cron: string; timezone: string; enabled: boolean }) =>
+    call<Schedule>('PUT', `/api/flows/${encodeURIComponent(flowId)}/schedule`, body),
+  deleteSchedule: (flowId: string) => call<{ ok: boolean }>('DELETE', `/api/flows/${encodeURIComponent(flowId)}/schedule`),
   connectionTypes: () => call<Record<string, Record<string, unknown>>>('GET', '/api/connection-types'),
   connections: () => call<Record<string, ConnectionData>>('GET', '/api/connections'),
   saveConnection: (name: string, data: ConnectionData) =>
