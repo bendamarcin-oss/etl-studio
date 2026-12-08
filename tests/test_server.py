@@ -16,7 +16,7 @@ FLOW = {
 
 @pytest.fixture
 def client(tmp_path):
-    return TestClient(create_app(flows_dir=tmp_path, static_dir=tmp_path / "none"))
+    return TestClient(create_app(flows_dir=tmp_path, static_dir=tmp_path / "none", background=False))
 
 
 def test_components_have_schemas(client):

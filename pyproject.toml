@@ -5,6 +5,7 @@ description = "Wizualne przepływy ETL: silnik i model przepływu"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "croniter>=7.0.0",
     "cryptography>=51.0.1",
     "fastapi>=0.165.2",
     "fastexcel>=0.22.0",
@@ -15,6 +16,7 @@ dependencies = [
     "pymssql>=2.4.7",
     "selectolax>=1.0.2",
     "sqlalchemy>=2.1.10",
+    "tzdata>=2026.6",
     "uvicorn[standard]>=0.56.0",
 ]
 

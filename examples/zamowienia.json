@@ -1,5 +1,5 @@
 {
-  "id": "zamowienia-klientow",
+  "id": "zamowienia",
   "name": "Opłacone zamówienia per klient",
   "nodes": [
     {"id": "orders", "type": "source.csv", "config": {"path": "examples/orders.csv"}, "position": {"x": 0, "y": 0}},

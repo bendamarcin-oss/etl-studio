@@ -1,12 +1,14 @@
 """API dla edytora wizualnego (FastAPI).
 
 Przepływy trzymane są jako pliki JSON w katalogu ``ETL_FLOWS_DIR`` (domyślnie ``./flows``).
-Uruchomienie jest synchroniczne; kolejka zadań i worker to etap 3.
+``/api/run`` uruchamia przepływ od razu (do testów w edytorze, z podglądem danych);
+``/api/flows/{id}/runs`` dodaje przebieg do kolejki, który wykona worker w tle.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from pathlib import Path
@@ -17,7 +19,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from contextlib import asynccontextmanager
+
 from . import engine, registry
+from .jobs import DEFAULT_TZ, JobStore, Runner
 from .connections import ConnectionStore, connection_schemas
 from .model import Flow
 
@@ -25,16 +30,42 @@ PREVIEW_ROWS = 100
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
 
+class ScheduleIn(BaseModel):
+    cron: str
+    timezone: str = DEFAULT_TZ
+    enabled: bool = True
+
+
 class FlowSummary(BaseModel):
     id: str
     name: str | None = None
 
 
-def create_app(flows_dir: str | Path | None = None, static_dir: str | Path | None = None) -> FastAPI:
+def create_app(
+    flows_dir: str | Path | None = None,
+    static_dir: str | Path | None = None,
+    *,
+    background: bool = True,
+    workers: int = 1,
+    database_url: str | None = None,
+) -> FastAPI:
     flows = Path(flows_dir or os.environ.get("ETL_FLOWS_DIR", "flows"))
-    flows.mkdir(parents=True, exist_ok=True)
-    app = FastAPI(title="ETL Studio")
+    (flows / ".etl").mkdir(parents=True, exist_ok=True)
     store = ConnectionStore(flows / ".etl" / "connections.json")
+    db_url = database_url or os.environ.get("ETL_DATABASE_URL") or f"sqlite:///{(flows / '.etl' / 'etl.db').resolve()}"
+    jobs = JobStore(db_url)
+    runner = Runner(jobs, flows, store)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        if background:
+            runner.start(workers=workers)
+        yield
+        runner.stop()
+
+    app = FastAPI(title="ETL Studio", lifespan=lifespan)
+    app.state.jobs = jobs
+    app.state.runner = runner
 
     def path_for(flow_id: str) -> Path:
         if not _ID.match(flow_id):
@@ -70,6 +101,48 @@ def create_app(flows_dir: str | Path | None = None, static_dir: str | Path | Non
             raise HTTPException(400, "Identyfikator w treści różni się od adresu")
         p.write_text(flow.model_dump_json(by_alias=True, indent=2, exclude_none=True), encoding="utf-8")
         return flow
+
+    def require_flow(flow_id: str) -> None:
+        if not path_for(flow_id).exists():
+            raise HTTPException(404, "Nie ma takiego przepływu (zapisz go najpierw)")
+
+    @app.post("/api/flows/{flow_id}/runs")
+    def enqueue_run(flow_id: str) -> dict[str, Any]:
+        require_flow(flow_id)
+        return jobs.get_run(jobs.enqueue(flow_id, "manual"))  # type: ignore[return-value]
+
+    @app.get("/api/runs")
+    def list_runs(flow_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        return jobs.list_runs(flow_id, min(max(limit, 1), 500))
+
+    @app.get("/api/runs/{run_id}")
+    def get_run(run_id: int) -> dict[str, Any]:
+        run = jobs.get_run(run_id)
+        if run is None:
+            raise HTTPException(404, "Nie ma takiego przebiegu")
+        return run
+
+    @app.get("/api/schedules")
+    def list_schedules() -> list[dict[str, Any]]:
+        return jobs.list_schedules()
+
+    @app.get("/api/flows/{flow_id}/schedule")
+    def get_schedule(flow_id: str) -> dict[str, Any] | None:
+        path_for(flow_id)
+        return jobs.get_schedule(flow_id)
+
+    @app.put("/api/flows/{flow_id}/schedule")
+    def put_schedule(flow_id: str, body: ScheduleIn) -> dict[str, Any]:
+        require_flow(flow_id)
+        try:
+            return jobs.put_schedule(flow_id, body.cron, body.timezone, body.enabled)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.delete("/api/flows/{flow_id}/schedule")
+    def delete_schedule(flow_id: str) -> dict[str, bool]:
+        path_for(flow_id)
+        return {"ok": jobs.delete_schedule(flow_id)}
 
     @app.get("/api/connection-types")
     def connection_types() -> dict[str, Any]:
@@ -152,8 +225,9 @@ def create_app(flows_dir: str | Path | None = None, static_dir: str | Path | Non
             "previews": previews,
         }
 
-    static = Path(static_dir) if static_dir else Path(__file__).resolve().parents[2] / "web" / "dist"
-    if static.is_dir():
+    # Zbudowany edytor jest w paczce (src/etl_studio/static), więc do uruchomienia nie trzeba Node.js.
+    static = Path(static_dir) if static_dir else Path(__file__).resolve().parent / "static"
+    if (static / "index.html").is_file():
         app.mount("/assets", StaticFiles(directory=static / "assets"), name="assets")
 
         @app.get("/{_path:path}", include_in_schema=False)
@@ -169,8 +243,13 @@ def serve() -> None:
     import uvicorn
 
     parser = argparse.ArgumentParser(prog="etl-studio-server")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--host", default=os.environ.get("ETL_HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int, default=int(os.environ.get("ETL_PORT", "8765")))
     parser.add_argument("--flows", default=None, help="Katalog z przepływami (domyślnie ./flows)")
+    parser.add_argument("--workers", type=int, default=1, help="Liczba równoległych przebiegów w tle")
+    parser.add_argument("--no-background", action="store_true", help="Bez workera i harmonogramu")
     args = parser.parse_args()
-    uvicorn.run(create_app(args.flows), host=args.host, port=args.port)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    app = create_app(args.flows, background=not args.no_background, workers=args.workers)
+    print(f"ETL Studio: http://{args.host}:{args.port}")
+    uvicorn.run(app, host=args.host, port=args.port)
