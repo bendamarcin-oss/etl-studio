@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from urllib.parse import urljoin
 
 import httpx
@@ -44,6 +46,14 @@ class WebSource(Component):
         )
         connection: str | None = connection_field("http", required=False)
         timeout_s: float = Field(30.0, title="Limit czasu (s)")
+        render_js: bool = Field(
+            False,
+            title="Renderuj JavaScript",
+            description="Dla stron, które ładują dane skryptami. Używa przeglądarki (Chromium, Chrome albo Edge).",
+        )
+        wait_for: str | None = Field(
+            None, title="Czekaj na element", description="Selektor CSS, który musi się pojawić (tylko z JavaScriptem)"
+        )
 
     client_factory = staticmethod(lambda timeout: httpx.Client(timeout=timeout, follow_redirects=True))
 
@@ -58,16 +68,14 @@ class WebSource(Component):
 
         rows: list[dict[str, str | None]] = []
         seen: set[str] = set()
-        with self.client_factory(c.timeout_s) as client:
+        with self._fetcher(headers, auth) as fetch:
             for page in range(c.max_pages):
                 if url in seen:
                     break
                 seen.add(url)
                 if page and c.delay_s:
                     time.sleep(c.delay_s)
-                resp = client.get(url, headers=headers, auth=auth)
-                resp.raise_for_status()
-                tree = LexborHTMLParser(resp.text)
+                tree = LexborHTMLParser(fetch(url))
                 for node in tree.css(c.row_selector):
                     row = {}
                     for f in c.fields:
@@ -92,3 +100,32 @@ class WebSource(Component):
 
         schema = {f.name: pl.String for f in c.fields}
         return {"out": pl.DataFrame(rows, schema=schema).lazy()}
+
+
+    @contextmanager
+    def _fetcher(self, headers: dict[str, str], auth: tuple[str, str] | None) -> Iterator[Callable[[str], str]]:
+        c = self.config
+        if not c.render_js:
+            with self.client_factory(c.timeout_s) as client:
+
+                def fetch(url: str) -> str:
+                    resp = client.get(url, headers=headers, auth=auth)
+                    resp.raise_for_status()
+                    return resp.text
+
+                yield fetch
+            return
+
+        from .browser import open_page
+
+        with open_page(headers=headers, auth=auth, timeout_s=c.timeout_s) as page:
+
+            def fetch(url: str) -> str:
+                resp = page.goto(url, wait_until="networkidle")
+                if resp is not None and resp.status >= 400:
+                    raise RuntimeError(f"Strona {url} odpowiedziała {resp.status}")
+                if c.wait_for:
+                    page.wait_for_selector(c.wait_for)
+                return page.content()
+
+            yield fetch

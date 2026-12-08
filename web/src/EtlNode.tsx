@@ -14,9 +14,12 @@ export function EtlNode({ id, data, selected }: NodeProps<EtlNodeType>) {
   const outputs = info?.outputs ?? []
   const status = data.problems?.length ? 'invalid' : (data.stats?.status ?? 'idle')
   const category = info?.category ?? 'transform'
+  const optional = new Set(info?.optionalInputs ?? [])
+  // Węzeł rośnie z liczbą portów, żeby etykiety portów się nie nakładały.
+  const minHeight = Math.max(56, 22 * Math.max(inputs.length, outputs.length) + 12)
 
   return (
-    <div className={`etl-node cat-${category} status-${status} ${selected ? 'selected' : ''}`}>
+    <div className={`etl-node cat-${category} status-${status} ${selected ? 'selected' : ''}`} style={{ minHeight }}>
       <div className="etl-node-cat">{CATEGORY_LABEL[category]}</div>
       <div className="etl-node-title">{info?.title ?? data.type}</div>
       <div className="etl-node-id">{id}</div>
@@ -36,7 +39,12 @@ export function EtlNode({ id, data, selected }: NodeProps<EtlNodeType>) {
           style={{ top: `${((i + 1) * 100) / (inputs.length + 1)}%` }}
           title={port}
         >
-          {inputs.length > 1 && <span className="port-label port-in">{port}</span>}
+          {inputs.length > 1 && (
+            <span className="port-label port-in">
+              {port}
+              {optional.has(port) ? ' (opcj.)' : ''}
+            </span>
+          )}
         </Handle>
       ))}
       {outputs.map((port, i) => (

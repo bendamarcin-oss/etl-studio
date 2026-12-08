@@ -10,6 +10,7 @@ dependencies = [
     "fastapi>=0.165.2",
     "fastexcel>=0.22.0",
     "httpx>=0.29.0",
+    "playwright>=1.65.3",
     "polars>=2.2.0",
     "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",

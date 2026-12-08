@@ -177,7 +177,7 @@ function Editor() {
       setSelectedId(null)
       invalidate()
       setMessage(`Wczytano „${flow.name ?? flow.id}”.`)
-      requestAnimationFrame(() => fitView({ padding: 0.2 }))
+      requestAnimationFrame(() => fitView({ padding: 0.2, maxZoom: 1 }))
     })
 
   const newFlow = () => {
@@ -342,6 +342,7 @@ function Editor() {
             onEdgeClick={(_, e) => run && setPreviewRef(`${e.source}.${e.sourceHandle}`)}
             onPaneClick={() => setSelectedId(null)}
             fitView
+            fitViewOptions={{ maxZoom: 1 }}
           >
             <Background gap={16} />
             <Controls />

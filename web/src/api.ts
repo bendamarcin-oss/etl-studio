@@ -8,6 +8,7 @@ export interface ComponentInfo {
   title: string
   description: string
   inputs: string[]
+  optionalInputs?: string[]
   outputs: string[]
   configSchema: Record<string, unknown>
 }

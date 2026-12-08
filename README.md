@@ -32,6 +32,7 @@ docker compose up -d      # http://localhost:8765, dane w ./data
 - **Etap 1:** edytor wizualny (React Flow): paleta, kanwa, formularze z JSON Schema, liczniki wierszy, podgląd danych.
 - **Etap 2:** menedżer połączeń, bazy SQL (PostgreSQL, SQL Server, SQLite), strony WWW, Excel.
 - **Etap 3:** przebiegi w tle (kolejka i worker), harmonogram cron w strefie Europe/Warsaw, historia przebiegów, Docker, CI.
+- **Etap 4:** sortowanie, duplikaty, podział warunkowy, lookup, union, konwersja typów; strony renderowane JavaScriptem.
 
 W edytorze: „Uruchom” wykonuje przepływ od razu i pokazuje dane na połączeniach (do testów).
 „Uruchom w tle” zapisuje przepływ i dodaje go do kolejki. „Historia i harmonogram” pokazuje
@@ -85,19 +86,32 @@ Przepływ to graf: `nodes` (komponent + konfiguracja + pozycja na kanwie) i `edg
 | `source.csv` | źródło | → out |
 | `source.excel` | źródło (arkusz .xlsx) | → out |
 | `source.rest` | źródło (paginacja page/cursor, ponowienia przy 429/5xx, opcjonalne połączenie HTTP) | → out |
-| `source.web` | źródło (selektory CSS, link „następna strona”, opcjonalne połączenie HTTP) | → out |
+| `source.web` | źródło (selektory CSS, link „następna strona”, opcjonalnie renderowanie JavaScriptu, połączenie HTTP) | → out |
 | `source.sql` | źródło (tabela albo zapytanie, połączenie SQL) | → out |
 | `transform.filter` | transformacja (warunek SQL) | in → out |
 | `transform.select` | transformacja (wybór, zmiana nazw) | in → out |
 | `transform.derive` | transformacja (kolumny wyliczane SQL) | in → out |
 | `transform.join` | transformacja | left, right → out |
 | `transform.aggregate` | transformacja (group by + agregaty SQL) | in → out |
+| `transform.sort` | sortowanie po wielu kolumnach | in → out |
+| `transform.distinct` | usuwanie duplikatów (wszystkie kolumny albo wybrane) | in → out |
+| `transform.split` | podział warunkowy (NULL trafia do `rest`) | in → match, rest |
+| `transform.lookup` | dopisanie kolumn z referencji po kluczu, jak Lookup w SSIS | in, ref → match, no_match |
+| `transform.union` | scalanie 2–4 wejść, brakujące kolumny jako NULL | in1, in2, in3?, in4? → out |
+| `transform.cast` | konwersja typów: liczby z przecinkiem, daty z formatem | in → out |
 | `target.csv`, `target.parquet` | cel | in → |
 | `target.sql` | cel (append/replace/upsert po kluczu, tworzy tabelę, połączenie SQL) | in → |
 | `target.sqlite` | cel bez połączenia, do szybkich testów | in → |
 
 Nowy komponent = klasa dziedzicząca po `Component` z modelem `Config` (pydantic → JSON Schema
 dla formularza w edytorze), portami i metodą `execute`, oznaczona `@register`.
+
+### Strony z JavaScriptem
+
+Opcja „Renderuj JavaScript” w komponencie „Strona WWW” otwiera stronę w przeglądarce bez okna.
+Kolejność: `ETL_BROWSER_PATH`, Chromium z `uv run playwright install chromium`, potem
+zainstalowany Chrome albo Edge (na Windows Edge jest zawsze, więc zwykle nic nie trzeba instalować).
+„Czekaj na element” wskazuje selektor, który musi się pojawić, zanim strona zostanie odczytana.
 
 ## Połączenia
 
