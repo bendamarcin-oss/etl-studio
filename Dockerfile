@@ -18,7 +18,10 @@ COPY --from=web /app/src/etl_studio/static ./src/etl_studio/static
 COPY examples ./examples
 RUN uv sync --frozen --no-dev
 # Chromium do stron renderowanych JavaScriptem (komponent „Strona WWW”, opcja „Renderuj JavaScript”)
-RUN /app/.venv/bin/playwright install --with-deps chromium
+# (sterownik Playwright potrzebuje libatomic1, którego nie ma w obrazie slim)
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && /app/.venv/bin/playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/*
 
 ENV ETL_HOST=0.0.0.0 \
     ETL_PORT=8765 \
