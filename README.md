@@ -121,6 +121,11 @@ Plik: `<katalog przepływów>/.etl/connections.json`. Hasła i tokeny są szyfro
 z `ETL_SECRET_KEY` albo z pliku `.etl/.secret.key` (tworzony automatycznie, chroń go jak hasło).
 API zwraca sekrety jako `********`.
 
+**SQL Server:** domyślny sterownik to ODBC. Obsługuje logowanie Windows (pole „Logowanie Windows”)
+i nazwane instancje (host `KOMPUTER\SQLEXPRESS`). Wymaga sterownika „ODBC Driver 17/18 for SQL Server”
+([pobierz](https://learn.microsoft.com/sql/connect/odbc/download-odbc-driver-for-sql-server)).
+Sterownik `pymssql` działa bez instalacji, ale tylko z loginem SQL i po TCP (port 1433).
+
 ## Silnik
 
 1. Walidacja przed uruchomieniem: typy komponentów, konfiguracja, porty, niepodłączone wejścia, cykle.

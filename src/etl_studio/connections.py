@@ -25,9 +25,23 @@ SQL_DRIVERS = {"postgresql": "postgresql+psycopg", "mssql": "mssql+pymssql", "sq
 class SqlConnection(BaseModel):
     kind: Literal["sql"] = "sql"
     dialect: Literal["postgresql", "mssql", "sqlite"] = Field(title="Baza danych")
-    host: str | None = Field(None, title="Host")
+    host: str | None = Field(None, title="Host", description="np. localhost, SERWER albo LAPTOP\\SQLEXPRESS")
     port: int | None = Field(None, title="Port")
     database: str = Field(title="Baza (dla SQLite: ścieżka do pliku)")
+    mssql_driver: Literal["odbc", "pymssql"] = Field(
+        "odbc",
+        title="Sterownik SQL Server",
+        description="ODBC: logowanie Windows i nazwane instancje (wymaga sterownika ODBC Microsoft). pymssql: tylko login SQL.",
+    )
+    windows_auth: bool = Field(
+        False, title="Logowanie Windows (SQL Server, ODBC)", description="Bez użytkownika i hasła, kontem Windows"
+    )
+    trust_server_certificate: bool = Field(
+        True, title="Ufaj certyfikatowi serwera (SQL Server)", description="Potrzebne dla lokalnych serwerów bez certyfikatu"
+    )
+    odbc_driver: str | None = Field(
+        None, title="Nazwa sterownika ODBC", description="Puste = wykryj automatycznie (18, 17, …)"
+    )
     username: str | None = Field(None, title="Użytkownik")
     password: str | None = Field(None, title="Hasło", json_schema_extra={"format": "password"})
     options: dict[str, str] = Field(default_factory=dict, title="Dodatkowe parametry URL")
@@ -37,6 +51,8 @@ class SqlConnection(BaseModel):
 
         if self.dialect == "sqlite":  # SQLite: tylko ścieżka do pliku
             return URL.create("sqlite", database=self.database, query=self.options)
+        if self.dialect == "mssql" and self.mssql_driver == "odbc":
+            return URL.create("mssql+pyodbc", query={"odbc_connect": self.odbc_connection_string()})
         return URL.create(
             SQL_DRIVERS[self.dialect],
             username=self.username,
@@ -47,10 +63,49 @@ class SqlConnection(BaseModel):
             query=self.options,
         )
 
+    def odbc_connection_string(self, available: list[str] | None = None) -> str:
+        """Łańcuch połączenia ODBC dla SQL Server (logowanie Windows albo SQL, nazwane instancje)."""
+        driver = self.odbc_driver or pick_odbc_driver(available)
+        server = self.host or "localhost"
+        if self.port:
+            server = f"{server},{self.port}"
+        parts = [f"DRIVER={{{driver}}}", f"SERVER={server}", f"DATABASE={self.database}"]
+        if self.windows_auth:
+            parts.append("Trusted_Connection=yes")
+        else:
+            parts += [f"UID={self.username or ''}", f"PWD={{{(self.password or '').replace('}', '}}')}}}"]
+        if self.trust_server_certificate:
+            parts.append("TrustServerCertificate=yes")
+        parts += [f"{k}={v}" for k, v in self.options.items()]
+        return ";".join(parts)
+
     def engine(self):
         from sqlalchemy import create_engine
 
         return create_engine(self.url())
+
+
+ODBC_PREFERENCE = ("ODBC Driver 18 for SQL Server", "ODBC Driver 17 for SQL Server", "ODBC Driver 13 for SQL Server", "SQL Server Native Client 11.0", "SQL Server")
+
+
+def pick_odbc_driver(available: list[str] | None = None) -> str:
+    if available is None:
+        try:
+            import pyodbc
+        except ImportError as e:
+            raise RuntimeError(
+                "Sterownik ODBC niedostępny (brak biblioteki ODBC). Na Linux zainstaluj unixODBC, "
+                "albo wybierz sterownik pymssql."
+            ) from e
+        available = pyodbc.drivers()
+    for name in ODBC_PREFERENCE:
+        if name in available:
+            return name
+    raise RuntimeError(
+        "Nie znaleziono sterownika ODBC dla SQL Server. Zainstaluj „ODBC Driver 18 for SQL Server” ze strony "
+        "https://learn.microsoft.com/sql/connect/odbc/download-odbc-driver-for-sql-server "
+        f"albo wybierz sterownik pymssql. Zainstalowane sterowniki: {', '.join(available) or 'brak'}"
+    )
 
 
 class HttpConnection(BaseModel):

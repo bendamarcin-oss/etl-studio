@@ -36,3 +36,20 @@ def test_http_resolve():
     assert c.resolve("orders") == "https://api.test/v1/orders"
     assert c.resolve("https://other.test/a") == "https://other.test/a"
     assert c.request_headers() == {"X-API-Key": "k"}
+
+
+def test_mssql_odbc_connection_strings():
+    from etl_studio.connections import SqlConnection, pick_odbc_driver
+
+    win = SqlConnection(dialect="mssql", host=r"LAPTOP\SQLEXPRESS", database="dwh", windows_auth=True)
+    assert win.odbc_connection_string(["SQL Server", "ODBC Driver 17 for SQL Server"]) == (
+        r"DRIVER={ODBC Driver 17 for SQL Server};SERVER=LAPTOP\SQLEXPRESS;DATABASE=dwh;"
+        "Trusted_Connection=yes;TrustServerCertificate=yes"
+    )
+    sql = SqlConnection(dialect="mssql", host="srv", port=1433, database="db", username="u", password="p}x",
+                        trust_server_certificate=False, odbc_driver="ODBC Driver 18 for SQL Server")
+    assert sql.odbc_connection_string() == "DRIVER={ODBC Driver 18 for SQL Server};SERVER=srv,1433;DATABASE=db;UID=u;PWD={p}}x}"
+    assert sql.url().drivername == "mssql+pyodbc"
+    assert SqlConnection(dialect="mssql", mssql_driver="pymssql", host="h", database="d").url().drivername == "mssql+pymssql"
+    with pytest.raises(RuntimeError, match="ODBC Driver 18"):
+        pick_odbc_driver(["PostgreSQL Unicode"])
