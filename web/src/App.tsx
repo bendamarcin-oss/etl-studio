@@ -1,5 +1,4 @@
 import Form from '@rjsf/core'
-import type { RJSFSchema } from '@rjsf/utils'
 import validator from '@rjsf/validator-ajv8'
 import {
   Background,
@@ -17,7 +16,9 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react'
-import { api, type Category, type ComponentInfo, type Problem, type RunResponse } from './api'
+import { api, type Category, type ComponentInfo, type ConnectionData, type Problem, type RunResponse } from './api'
+import { ConnectionEditor, type EditingConnection } from './ConnectionEditor'
+import { prepareForm } from './schema'
 import { DataPreview } from './DataPreview'
 import { ComponentsContext, EtlNode } from './EtlNode'
 import { nextNodeId, toCanvas, toFlow, type EtlNode as EtlNodeType } from './convert'
@@ -52,13 +53,28 @@ function Editor() {
   const [problems, setProblems] = useState<Problem[]>([])
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
+  const [connections, setConnections] = useState<Record<string, ConnectionData>>({})
+  const [connTypes, setConnTypes] = useState<Record<string, Record<string, unknown>>>({})
+  const [editingConn, setEditingConn] = useState<EditingConnection | null>(null)
 
   const byType = useMemo(() => Object.fromEntries(components.map((c) => [c.type, c])), [components])
 
   useEffect(() => {
     api.components().then(setComponents).catch((e) => setMessage(`Brak połączenia z serwerem: ${e.message}`))
     api.listFlows().then(setFlows).catch(() => {})
+    api.connections().then(setConnections).catch(() => {})
+    api.connectionTypes().then(setConnTypes).catch(() => {})
   }, [])
+
+  const reloadConnections = () => api.connections().then(setConnections)
+  const selectNode = (id: string | null) => {
+    setSelectedId(id)
+    if (id) setEditingConn(null)
+  }
+  const openConnection = (editing: EditingConnection) => {
+    setSelectedId(null)
+    setEditingConn(editing)
+  }
 
   // Każda zmiana przepływu unieważnia wynik ostatniego przebiegu i walidacji.
   const invalidate = useCallback(() => {
@@ -116,7 +132,7 @@ function Editor() {
       const position = screenToFlowPosition({ x: event.clientX, y: event.clientY })
       const id = nextNodeId(type, new Set(nodes.map((n) => n.id)))
       setNodes((nds) => [...nds, { id, type: 'etl', position, data: { type, config: {} } }])
-      setSelectedId(id)
+      selectNode(id)
       invalidate()
     },
     [screenToFlowPosition, nodes, setNodes, invalidate],
@@ -254,6 +270,26 @@ function Editor() {
                 ))}
             </section>
           ))}
+          <section>
+            <h3>Połączenia</h3>
+            {Object.entries(connections).map(([name, c]) => (
+              <div
+                key={name}
+                className={`conn-item ${editingConn?.name === name ? 'active' : ''}`}
+                onClick={() => openConnection({ name, data: c, isNew: false })}
+              >
+                <span className="conn-kind">{c.kind.toUpperCase()}</span> {name}
+              </div>
+            ))}
+            <div className="button-row">
+              <button onClick={() => openConnection({ name: '', data: { kind: 'sql', dialect: 'postgresql' }, isNew: true })}>
+                + SQL
+              </button>
+              <button onClick={() => openConnection({ name: '', data: { kind: 'http', auth: 'none' }, isNew: true })}>
+                + HTTP
+              </button>
+            </div>
+          </section>
           <p className="hint">Przeciągnij komponent na kanwę, połącz porty, kliknij węzeł, żeby go skonfigurować.</p>
         </aside>
 
@@ -274,7 +310,7 @@ function Editor() {
             }}
             onConnect={onConnect}
             isValidConnection={isValidConnection}
-            onNodeClick={(_, n) => setSelectedId(n.id)}
+            onNodeClick={(_, n) => selectNode(n.id)}
             onEdgeClick={(_, e) => run && setPreviewRef(`${e.source}.${e.sourceHandle}`)}
             onPaneClick={() => setSelectedId(null)}
             fitView
@@ -299,7 +335,21 @@ function Editor() {
               </ul>
             </div>
           )}
-          {selected && selectedInfo ? (
+          {editingConn ? (
+            <ConnectionEditor
+              key={editingConn.name + String(editingConn.isNew)}
+              editing={editingConn}
+              types={connTypes}
+              onSaved={(name) => {
+                reloadConnections().then(() => setEditingConn((e) => (e ? { ...e, name, isNew: false } : e)))
+              }}
+              onDeleted={() => {
+                setEditingConn(null)
+                reloadConnections()
+              }}
+              onCancel={() => setEditingConn(null)}
+            />
+          ) : selected && selectedInfo ? (
             <>
               <h3>{selectedInfo.title}</h3>
               <div className="muted">
@@ -314,11 +364,10 @@ function Editor() {
               {selectedStats?.error && <div className="problem">{selectedStats.error}</div>}
               <Form
                 key={selected.id}
-                schema={selectedInfo.configSchema as RJSFSchema}
+                {...prepareForm(selectedInfo.configSchema, connections)}
                 formData={selected.data.config}
                 validator={validator}
                 onChange={(e) => updateConfig(selected.id, (e.formData ?? {}) as Record<string, unknown>)}
-                uiSchema={{ 'ui:title': 'Konfiguracja', 'ui:submitButtonOptions': { norender: true } }}
               />
             </>
           ) : (

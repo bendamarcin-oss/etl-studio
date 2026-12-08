@@ -49,6 +49,8 @@ class Select(Component):
 
 
 class DerivedColumn(BaseModel):
+    model_config = {"title": "Kolumna wyliczana"}
+
     name: str
     expression: str
 
@@ -98,6 +100,8 @@ class Join(Component):
 
 
 class Aggregation(BaseModel):
+    model_config = {"title": "Agregat"}
+
     name: str
     expression: str = Field(description="Wyrażenie SQL, np. sum(amount) albo count(*)")
 

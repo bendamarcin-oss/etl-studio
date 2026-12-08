@@ -6,7 +6,9 @@ from enum import Enum
 from typing import Any, ClassVar
 
 import polars as pl
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from .connections import RunContext
 
 
 class Category(str, Enum):
@@ -30,9 +32,10 @@ class Component:
     inputs: ClassVar[tuple[str, ...]] = ()
     outputs: ClassVar[tuple[str, ...]] = ()
 
-    def __init__(self, config: dict[str, Any]):
+    def __init__(self, config: dict[str, Any], context: "RunContext | None" = None):
         # Walidacja konfiguracji (pydantic) przy tworzeniu komponentu.
         self.config = self.Config.model_validate(config)
+        self.context = context or RunContext()
 
     def execute(self, inputs: dict[str, pl.LazyFrame]) -> dict[str, pl.LazyFrame]:
         raise NotImplementedError
@@ -49,3 +52,12 @@ class Component:
             "outputs": list(cls.outputs),
             "configSchema": cls.Config.model_json_schema(),
         }
+
+
+def connection_field(kind: str, required: bool = True, **kw: Any) -> Any:
+    """Pole konfiguracji wskazujące połączenie; edytor pokazuje listę połączeń danego typu."""
+    extra = {"x-connection-kind": kind}
+    title = kw.pop("title", "Połączenie")
+    if required:
+        return Field(title=title, json_schema_extra=extra, **kw)
+    return Field(None, title=title, json_schema_extra=extra, **kw)

@@ -77,7 +77,16 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
   return res.json() as Promise<T>
 }
 
+export type ConnectionData = Record<string, unknown> & { kind: 'sql' | 'http' }
+
 export const api = {
+  connectionTypes: () => call<Record<string, Record<string, unknown>>>('GET', '/api/connection-types'),
+  connections: () => call<Record<string, ConnectionData>>('GET', '/api/connections'),
+  saveConnection: (name: string, data: ConnectionData) =>
+    call<ConnectionData>('PUT', `/api/connections/${encodeURIComponent(name)}`, data),
+  deleteConnection: (name: string) => call<{ ok: boolean }>('DELETE', `/api/connections/${encodeURIComponent(name)}`),
+  testConnection: (name: string) =>
+    call<{ ok: boolean; message: string }>('POST', `/api/connections/${encodeURIComponent(name)}/test`),
   components: () => call<ComponentInfo[]>('GET', '/api/components'),
   listFlows: () => call<{ id: string; name?: string }[]>('GET', '/api/flows'),
   getFlow: (id: string) => call<Flow>('GET', `/api/flows/${encodeURIComponent(id)}`),

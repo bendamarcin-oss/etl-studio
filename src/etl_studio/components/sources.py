@@ -9,7 +9,7 @@ import httpx
 import polars as pl
 from pydantic import BaseModel, Field
 
-from ..component import Category, Component
+from ..component import Category, Component, connection_field
 from ..registry import register
 
 
@@ -26,6 +26,24 @@ class InlineSource(Component):
 
     def execute(self, inputs):
         return {"out": pl.DataFrame(self.config.rows).lazy()}
+
+
+@register
+class ExcelSource(Component):
+    type = "source.excel"
+    category = Category.SOURCE
+    title = "Plik Excel"
+    outputs = ("out",)
+
+    class Config(BaseModel):
+        path: str = Field(title="Ścieżka do pliku .xlsx")
+        sheet_name: str | None = Field(None, title="Arkusz", description="Puste = pierwszy arkusz")
+        has_header: bool = Field(True, title="Pierwszy wiersz to nagłówki")
+
+    def execute(self, inputs):
+        c = self.config
+        df = pl.read_excel(c.path, sheet_name=c.sheet_name, has_header=c.has_header)
+        return {"out": df.lazy()}
 
 
 @register
@@ -51,6 +69,8 @@ class CsvSource(Component):
 
 
 class Pagination(BaseModel):
+    model_config = {"title": "Paginacja"}
+
     type: Literal["none", "page", "cursor"] = "none"
     # page: ?page=1,2,3... aż do pustej strony
     page_param: str = "page"
@@ -80,7 +100,8 @@ class RestSource(Component):
     outputs = ("out",)
 
     class Config(BaseModel):
-        url: str
+        url: str = Field(description="Pełny adres albo ścieżka względem adresu bazowego połączenia")
+        connection: str | None = connection_field("http", required=False)
         method: Literal["GET", "POST"] = "GET"
         headers: dict[str, str] = Field(default_factory=dict)
         params: dict[str, Any] = Field(default_factory=dict)
@@ -95,9 +116,13 @@ class RestSource(Component):
 
     def _request(self, client: httpx.Client, params: dict[str, Any]) -> Any:
         c = self.config
+        url, headers, auth = c.url, dict(c.headers), None
+        if c.connection:
+            conn = self.context.connection(c.connection, "http")
+            url, headers, auth = conn.resolve(c.url), {**conn.request_headers(), **headers}, conn.basic_auth()
         delay = 1.0
         for attempt in range(c.retries + 1):
-            resp = client.request(c.method, c.url, headers=c.headers, params=params, json=c.body)
+            resp = client.request(c.method, url, headers=headers, params=params, json=c.body, auth=auth)
             retryable = resp.status_code == 429 or resp.status_code >= 500
             if not retryable or attempt == c.retries:
                 resp.raise_for_status()

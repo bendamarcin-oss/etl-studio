@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import engine, registry
+from .connections import ConnectionStore, connection_schemas
 from .model import Flow
 
 PREVIEW_ROWS = 100
@@ -33,6 +34,7 @@ def create_app(flows_dir: str | Path | None = None, static_dir: str | Path | Non
     flows = Path(flows_dir or os.environ.get("ETL_FLOWS_DIR", "flows"))
     flows.mkdir(parents=True, exist_ok=True)
     app = FastAPI(title="ETL Studio")
+    store = ConnectionStore(flows / ".etl" / "connections.json")
 
     def path_for(flow_id: str) -> Path:
         if not _ID.match(flow_id):
@@ -69,14 +71,65 @@ def create_app(flows_dir: str | Path | None = None, static_dir: str | Path | Non
         p.write_text(flow.model_dump_json(by_alias=True, indent=2, exclude_none=True), encoding="utf-8")
         return flow
 
+    @app.get("/api/connection-types")
+    def connection_types() -> dict[str, Any]:
+        return connection_schemas()
+
+    @app.get("/api/connections")
+    def list_connections() -> dict[str, dict[str, Any]]:
+        return store.list_masked()
+
+    @app.put("/api/connections/{name}")
+    def save_connection(name: str, data: dict[str, Any]) -> dict[str, Any]:
+        try:
+            store.save(name, data)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+        return store.list_masked()[name]
+
+    @app.delete("/api/connections/{name}")
+    def delete_connection(name: str) -> dict[str, bool]:
+        try:
+            store.delete(name)
+        except KeyError:
+            raise HTTPException(404, "Nie ma takiego połączenia") from None
+        return {"ok": True}
+
+    @app.post("/api/connections/{name}/test")
+    def test_connection(name: str) -> dict[str, Any]:
+        try:
+            conn = store.get(name)
+        except KeyError:
+            raise HTTPException(404, "Nie ma takiego połączenia") from None
+        try:
+            if conn.kind == "sql":
+                import sqlalchemy as sa
+
+                eng = conn.engine()
+                try:
+                    with eng.connect() as c:
+                        c.execute(sa.text("SELECT 1"))
+                finally:
+                    eng.dispose()
+            else:
+                import httpx
+
+                r = httpx.get(conn.base_url, headers=conn.request_headers(), auth=conn.basic_auth(), timeout=15)
+                if r.status_code >= 500:
+                    return {"ok": False, "message": f"Serwer odpowiedział {r.status_code}"}
+                return {"ok": True, "message": f"Odpowiedź HTTP {r.status_code}"}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": f"{type(e).__name__}: {e}"}
+        return {"ok": True, "message": "Połączenie działa"}
+
     @app.post("/api/validate")
     def validate(flow: Flow) -> dict[str, Any]:
-        return {"problems": [{"node": p.node, "message": p.message} for p in engine.validate(flow)]}
+        return {"problems": [{"node": p.node, "message": p.message} for p in engine.validate(flow, store)]}
 
     @app.post("/api/run")
     def run(flow: Flow) -> dict[str, Any]:
         try:
-            result = engine.run(flow, keep_outputs=True)
+            result = engine.run(flow, keep_outputs=True, connections=store)
         except engine.FlowInvalid as e:
             return {
                 "ok": False,

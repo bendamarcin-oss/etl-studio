@@ -12,10 +12,10 @@
 * { box-sizing: border-box; }
 body, html, #root { margin: 0; height: 100%; }
 button, input, select { font: inherit; }
-button:where(.toolbar button, .preview button) {
+button:where(.toolbar button, .preview button, .button-row button) {
   border: 1px solid var(--border); background: #fff; border-radius: 6px; padding: 4px 12px; cursor: pointer;
 }
-button:where(.toolbar button, .preview button):hover:not(:disabled) { background: #f0f2f5; }
+button:where(.toolbar button, .preview button, .button-row button):hover:not(:disabled) { background: #f0f2f5; }
 button:disabled { opacity: 0.5; cursor: default; }
 button.primary { background: var(--source); border-color: var(--source); color: #fff; }
 input, select { border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; background: #fff; }
@@ -94,3 +94,24 @@ input.narrow { width: 140px; }
 .properties .help-block, .properties .field-description { font-size: 11px; color: #57606a; }
 .properties .array-item { display: flex; gap: 6px; align-items: flex-start; }
 .properties .array-item > .col-xs-9, .properties .array-item > div:first-child { flex: 1; }
+
+/* Połączenia */
+.conn-item { padding: 5px 8px; border-radius: 6px; cursor: pointer; margin-bottom: 4px; border: 1px solid transparent; }
+.conn-item:hover, .conn-item.active { border-color: var(--border); background: #f6f8fa; }
+.conn-kind { font-size: 10px; font-weight: 600; color: #57606a; background: #eaeef2; border-radius: 4px; padding: 1px 4px; }
+.button-row { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.conn-editor > label { display: block; font-size: 12px; color: #57606a; margin-bottom: 8px; }
+.conn-editor > label input { display: block; width: 100%; margin-top: 2px; }
+.ok-box { color: #1a7f37; background: #dafbe1; border-radius: 6px; padding: 6px 8px; margin: 6px 0; font-size: 12px; }
+.properties textarea { font-family: ui-monospace, monospace; font-size: 12px; }
+/* Przyciski tablic RJSF (motyw bez ikon Bootstrapa: glyphicony zastąpione tekstem) */
+.properties .btn { border: 1px solid var(--border); background: #fff; border-radius: 6px; padding: 2px 8px; cursor: pointer; min-height: 26px; font-size: 12px; }
+.properties .btn:disabled { opacity: 0.4; cursor: default; }
+.properties .glyphicon { font-style: normal; }
+.properties .glyphicon-plus::before { content: '+ Dodaj'; }
+.properties .glyphicon-remove::before { content: 'Usuń'; }
+.properties .glyphicon-arrow-up::before { content: '↑'; }
+.properties .glyphicon-arrow-down::before { content: '↓'; }
+.properties .glyphicon-copy::before { content: 'Kopiuj'; }
+.properties .array-item-toolbox .btn-group { display: flex; gap: 4px; }
+.properties .array-item { flex-direction: column; border-bottom: 1px dashed #eaeef2; padding-bottom: 6px; margin-bottom: 6px; }

@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from . import registry
 from .component import Component
+from .connections import ConnectionStore, RunContext
 from .model import Flow
 
 
@@ -50,7 +51,7 @@ class RunResult:
         return next(n for n in self.nodes if n.node == node_id)
 
 
-def validate(flow: Flow) -> list[Problem]:
+def validate(flow: Flow, connections: ConnectionStore | None = None) -> list[Problem]:
     """Zwraca listę problemów; pusta lista = przepływ poprawny."""
     problems: list[Problem] = []
     ids = [n.id for n in flow.nodes]
@@ -66,7 +67,14 @@ def validate(flow: Flow) -> list[Problem]:
             continue
         classes[node.id] = cls
         try:
-            cls.Config.model_validate(node.config)
+            cfg = cls.Config.model_validate(node.config)
+            if connections is not None:
+                known = set(connections.names())
+                for fname, finfo in cls.Config.model_fields.items():
+                    extra = finfo.json_schema_extra
+                    value = getattr(cfg, fname)
+                    if isinstance(extra, dict) and "x-connection-kind" in extra and value and value not in known:
+                        problems.append(Problem(node.id, f"Nie ma połączenia {value!r}"))
         except ValidationError as e:
             for err in e.errors():
                 loc = ".".join(str(x) for x in err["loc"]) or "config"
@@ -104,10 +112,10 @@ def _order(flow: Flow) -> list[str]:
     return list(ts.static_order())
 
 
-def run(flow: Flow, *, keep_outputs: bool = False) -> RunResult:
+def run(flow: Flow, *, keep_outputs: bool = False, connections: ConnectionStore | None = None) -> RunResult:
     """Uruchamia przepływ. Wynik każdego portu jest materializowany (etap 0),
     co daje liczbę wierszy na każdym połączeniu, jak w SSIS."""
-    problems = validate(flow)
+    problems = validate(flow, connections)
     if problems:
         raise FlowInvalid(problems)
 
@@ -115,6 +123,7 @@ def run(flow: Flow, *, keep_outputs: bool = False) -> RunResult:
     results: dict[str, pl.DataFrame] = {}  # "węzeł.port" -> dane
     incoming = {(e.target.node, e.target.port): str(e.source) for e in flow.edges}
     failed = False
+    context = RunContext(connections)
 
     for node_id in _order(flow):
         node = flow.node(node_id)
@@ -125,7 +134,7 @@ def run(flow: Flow, *, keep_outputs: bool = False) -> RunResult:
         cls = registry.get(node.type)
         t0 = time.perf_counter()
         try:
-            component = cls(node.config)
+            component = cls(node.config, context)
             inputs = {p: results[incoming[(node_id, p)]].lazy() for p in cls.inputs}
             outputs = component.execute(inputs)
             for port, lf in outputs.items():
