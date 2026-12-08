@@ -11,27 +11,39 @@ import {
   useNodesState,
   useReactFlow,
   type Connection,
-  type Edge,
   type IsValidConnection,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react'
-import { api, type Category, type ComponentInfo, type ConnectionData, type Problem, type RunResponse } from './api'
+import {
+  api,
+  type Category,
+  type ComponentInfo,
+  type ConnectionData,
+  type FlowKind,
+  type FlowSummary,
+  type Problem,
+  type RunResponse,
+} from './api'
 import { ConnectionEditor, type EditingConnection } from './ConnectionEditor'
 import { prepareForm } from './schema'
 import { DataPreview } from './DataPreview'
+import { EdgePanel, ParametersPanel } from './FlowPanels'
 import { NotificationsPanel } from './NotificationsPanel'
 import { RunsPanel } from './RunsPanel'
 import { ComponentsContext, EtlNode } from './EtlNode'
-import { nextNodeId, toCanvas, toFlow, type EtlNode as EtlNodeType } from './convert'
+import { nextNodeId, toCanvas, toFlow, type EtlEdge, type EtlNode as EtlNodeType } from './convert'
 
 const nodeTypes = { etl: EtlNode }
 const DRAG_TYPE = 'application/etl-component'
-const CATEGORIES: { key: Category; label: string }[] = [
-  { key: 'source', label: 'Źródła' },
-  { key: 'transform', label: 'Transformacje' },
-  { key: 'target', label: 'Cele' },
-]
+const CATEGORIES: Record<FlowKind, { key: Category; label: string }[]> = {
+  data: [
+    { key: 'source', label: 'Źródła' },
+    { key: 'transform', label: 'Transformacje' },
+    { key: 'target', label: 'Cele' },
+  ],
+  control: [{ key: 'task', label: 'Kroki' }],
+}
 
 export default function App() {
   return (
@@ -44,11 +56,14 @@ export default function App() {
 function Editor() {
   const { screenToFlowPosition, fitView } = useReactFlow()
   const [components, setComponents] = useState<ComponentInfo[]>([])
-  const [flows, setFlows] = useState<{ id: string; name?: string }[]>([])
+  const [flows, setFlows] = useState<FlowSummary[]>([])
+  const [flowKind, setFlowKind] = useState<FlowKind>('data')
+  const [parameters, setParameters] = useState<Record<string, unknown>>({})
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
   const [flowId, setFlowId] = useState('nowy-przeplyw')
   const [flowName, setFlowName] = useState('Nowy przepływ')
   const [nodes, setNodes, onNodesChange] = useNodesState<EtlNodeType>([])
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
+  const [edges, setEdges, onEdgesChange] = useEdgesState<EtlEdge>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [previewRef, setPreviewRef] = useState<string | null>(null)
   const [run, setRun] = useState<RunResponse | null>(null)
@@ -74,6 +89,7 @@ function Editor() {
   const reloadConnections = () => api.connections().then(setConnections)
   const selectNode = (id: string | null) => {
     setSelectedId(id)
+    setSelectedEdgeId(null)
     if (id) {
       setEditingConn(null)
       setShowRuns(false)
@@ -82,18 +98,21 @@ function Editor() {
   }
   const openConnection = (editing: EditingConnection) => {
     setSelectedId(null)
+    setSelectedEdgeId(null)
     setShowRuns(false)
     setShowNotify(false)
     setEditingConn(editing)
   }
   const openRuns = () => {
     setSelectedId(null)
+    setSelectedEdgeId(null)
     setEditingConn(null)
     setShowNotify(false)
     setShowRuns(true)
   }
   const openNotify = () => {
     setSelectedId(null)
+    setSelectedEdgeId(null)
     setEditingConn(null)
     setShowRuns(false)
     setShowNotify(true)
@@ -106,7 +125,10 @@ function Editor() {
     setPreviewRef(null)
   }, [])
 
-  const currentFlow = useCallback(() => toFlow(flowId, flowName, nodes, edges), [flowId, flowName, nodes, edges])
+  const currentFlow = useCallback(
+    () => toFlow(flowId, flowName, flowKind, parameters, nodes, edges),
+    [flowId, flowName, flowKind, parameters, nodes, edges],
+  )
 
   // Węzły i krawędzie do wyświetlenia: dane bazowe + wynik przebiegu i problemy walidacji.
   const viewNodes = useMemo(() => {
@@ -119,6 +141,13 @@ function Editor() {
 
   const viewEdges = useMemo(() => {
     const stats = Object.fromEntries((run?.nodes ?? []).map((s) => [s.node, s]))
+    if (flowKind === 'control')
+      return edges.map((e) => ({
+        ...e,
+        label: e.data?.condition || undefined,
+        className: `edge-${e.sourceHandle}`,
+        selected: e.id === selectedEdgeId,
+      }))
     return edges.map((e) => {
       const rows = stats[e.source]?.rows_out[e.sourceHandle ?? '']
       const ref = `${e.source}.${e.sourceHandle}`
@@ -129,7 +158,7 @@ function Editor() {
         className: rows === undefined ? '' : 'has-rows',
       }
     })
-  }, [edges, run, previewRef])
+  }, [edges, run, previewRef, flowKind, selectedEdgeId])
 
   const onConnect = useCallback(
     (c: Connection) => {
@@ -139,13 +168,26 @@ function Editor() {
     [setEdges, invalidate],
   )
 
-  // Do jednego wejścia można podłączyć tylko jedno połączenie, bez pętli na sobie.
+  // Dane: do jednego wejścia jedno połączenie. Sterowanie: do kroku może prowadzić wiele ścieżek.
   const isValidConnection: IsValidConnection = useCallback(
     (c) =>
       c.source !== c.target &&
-      !edges.some((e) => e.target === c.target && e.targetHandle === c.targetHandle),
-    [edges],
+      (flowKind === 'control'
+        ? !edges.some((e) => e.source === c.source && e.target === c.target && e.sourceHandle === c.sourceHandle)
+        : !edges.some((e) => e.target === c.target && e.targetHandle === c.targetHandle)),
+    [edges, flowKind],
   )
+
+  const updateEdge = (id: string, patch: { sourceHandle?: string; condition?: string }) => {
+    const old = edges.find((e) => e.id === id)
+    if (!old) return
+    const sourceHandle = patch.sourceHandle ?? old.sourceHandle
+    const newId = `${old.source}.${sourceHandle}->${old.target}.${old.targetHandle}`
+    const condition = patch.condition ?? old.data?.condition
+    setEdges((eds) => eds.map((e) => (e.id === id ? { ...e, id: newId, sourceHandle, data: { ...e.data, condition } } : e)))
+    setSelectedEdgeId(newId)
+    invalidate()
+  }
 
   const onDrop = useCallback(
     (event: DragEvent) => {
@@ -183,6 +225,9 @@ function Editor() {
       const { nodes: n, edges: e } = toCanvas(flow)
       setFlowId(flow.id)
       setFlowName(flow.name ?? flow.id)
+      setFlowKind(flow.kind ?? 'data')
+      setParameters(flow.parameters ?? {})
+      setSelectedEdgeId(null)
       setNodes(n)
       setEdges(e)
       setSelectedId(null)
@@ -191,9 +236,12 @@ function Editor() {
       requestAnimationFrame(() => fitView({ padding: 0.2, maxZoom: 1 }))
     })
 
-  const newFlow = () => {
-    setFlowId('nowy-przeplyw')
-    setFlowName('Nowy przepływ')
+  const newFlow = (kind: FlowKind) => {
+    setFlowKind(kind)
+    setParameters({})
+    setSelectedEdgeId(null)
+    setFlowId(kind === 'control' ? 'nowe-sterowanie' : 'nowy-przeplyw')
+    setFlowName(kind === 'control' ? 'Nowe sterowanie' : 'Nowy przepływ')
     setNodes([])
     setEdges([])
     setSelectedId(null)
@@ -236,13 +284,14 @@ function Editor() {
         res.problems.length
           ? `Przepływ ma błędy (${res.problems.length}), nie uruchomiono.`
           : res.ok
-            ? 'Przebieg zakończony. Kliknij połączenie, żeby zobaczyć dane.'
+            ? (flowKind === 'control' ? 'Przebieg zakończony.' : 'Przebieg zakończony. Kliknij połączenie, żeby zobaczyć dane.')
             : `Przebieg przerwany w „${failed?.node}”: ${failed?.error}`,
       )
     })
 
   const selected = nodes.find((n) => n.id === selectedId)
   const selectedInfo = selected ? byType[selected.data.type] : undefined
+  const selectedEdge = flowKind === 'control' ? edges.find((e) => e.id === selectedEdgeId) : undefined
   const selectedStats = run?.nodes.find((s) => s.node === selectedId)
   const flowProblems = problems.filter((p) => !p.node)
   const preview = previewRef ? run?.previews[previewRef] : undefined
@@ -256,13 +305,16 @@ function Editor() {
             <option value="">Otwórz przepływ…</option>
             {flows.map((f) => (
               <option key={f.id} value={f.id}>
-                {f.name ?? f.id}
+                {(f.kind === 'control' ? '⚙ ' : '') + (f.name ?? f.id)}
               </option>
             ))}
           </select>
-          <button onClick={newFlow} disabled={busy}>
-            Nowy
-          </button>
+          <select value="" onChange={(e) => e.target.value && newFlow(e.target.value as FlowKind)} disabled={busy}>
+            <option value="">Nowy…</option>
+            <option value="data">Przepływ danych</option>
+            <option value="control">Przepływ sterowania</option>
+          </select>
+          <span className={`kind-badge ${flowKind}`}>{flowKind === 'control' ? 'Sterowanie' : 'Dane'}</span>
           <label>
             Nazwa <input value={flowName} onChange={(e) => setFlowName(e.target.value)} />
           </label>
@@ -291,7 +343,7 @@ function Editor() {
         </header>
 
         <aside className="palette">
-          {CATEGORIES.map((cat) => (
+          {CATEGORIES[flowKind].map((cat) => (
             <section key={cat.key}>
               <h3>{cat.label}</h3>
               {components
@@ -356,8 +408,16 @@ function Editor() {
             onConnect={onConnect}
             isValidConnection={isValidConnection}
             onNodeClick={(_, n) => selectNode(n.id)}
-            onEdgeClick={(_, e) => run && setPreviewRef(`${e.source}.${e.sourceHandle}`)}
-            onPaneClick={() => setSelectedId(null)}
+            onEdgeClick={(_, e) => {
+              if (flowKind === 'control') {
+                selectNode(null)
+                setEditingConn(null)
+                setShowRuns(false)
+                setShowNotify(false)
+                setSelectedEdgeId(e.id)
+              } else if (run) setPreviewRef(`${e.source}.${e.sourceHandle}`)
+            }}
+            onPaneClick={() => selectNode(null)}
             fitView
             fitViewOptions={{ maxZoom: 1 }}
           >
@@ -414,14 +474,37 @@ function Editor() {
               {selectedStats?.error && <div className="problem">{selectedStats.error}</div>}
               <Form
                 key={selected.id}
-                {...prepareForm(selectedInfo.configSchema, connections)}
+                {...prepareForm(
+                  selectedInfo.configSchema,
+                  connections,
+                  'Konfiguracja',
+                  flows.map((f) => f.id).filter((id) => id !== flowId),
+                )}
                 formData={selected.data.config}
                 validator={validator}
                 onChange={(e) => updateConfig(selected.id, (e.formData ?? {}) as Record<string, unknown>)}
               />
             </>
+          ) : selectedEdge ? (
+            <EdgePanel
+              key={selectedEdge.id}
+              edge={selectedEdge}
+              onChange={(patch) => updateEdge(selectedEdge.id, patch)}
+              onDelete={() => {
+                setEdges((eds) => eds.filter((e) => e.id !== selectedEdge.id))
+                setSelectedEdgeId(null)
+                invalidate()
+              }}
+            />
           ) : (
-            <p className="muted">Kliknij węzeł na kanwie, żeby zobaczyć jego właściwości.</p>
+            <ParametersPanel
+              kind={flowKind}
+              parameters={parameters}
+              onChange={(p) => {
+                setParameters(p)
+                invalidate()
+              }}
+            />
           )}
         </aside>
       </div>

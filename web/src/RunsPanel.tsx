@@ -124,7 +124,7 @@ export function RunsPanel({ flowId, refreshKey }: { flowId: string; refreshKey: 
                       <tr key={n.node}>
                         <td>{n.node}</td>
                         <td>{n.status}</td>
-                        <td>{Object.entries(n.rows_out).map(([p, c]) => `${p}: ${c}`).join(', ') || '–'}</td>
+                        <td>{n.message ?? (Object.entries(n.rows_out).map(([p, c]) => `${p}: ${c}`).join(', ') || '–')}</td>
                         <td>{n.seconds.toFixed(2)} s</td>
                       </tr>
                     ))}

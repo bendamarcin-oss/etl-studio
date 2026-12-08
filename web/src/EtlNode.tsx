@@ -5,7 +5,8 @@ import type { EtlNode as EtlNodeType } from './convert'
 
 export const ComponentsContext = createContext<Record<string, ComponentInfo>>({})
 
-const CATEGORY_LABEL = { source: 'Źródło', transform: 'Transformacja', target: 'Cel' } as const
+const CATEGORY_LABEL = { source: 'Źródło', transform: 'Transformacja', target: 'Cel', task: 'Krok' } as const
+const OUTCOME_LABEL: Record<string, string> = { ok: 'OK', error: 'Błąd', done: 'Zawsze' }
 
 /** Węzeł na kanwie: nazwa komponentu, identyfikator, porty i stan po przebiegu. */
 export function EtlNode({ id, data, selected }: NodeProps<EtlNodeType>) {
@@ -25,7 +26,7 @@ export function EtlNode({ id, data, selected }: NodeProps<EtlNodeType>) {
       <div className="etl-node-id">{id}</div>
       {data.stats && (
         <div className="etl-node-stats">
-          {data.stats.status === 'ok' && `${data.stats.seconds.toFixed(3)} s`}
+          {data.stats.status === 'ok' && (data.stats.message ?? `${data.stats.seconds.toFixed(3)} s`)}
           {data.stats.status === 'failed' && 'Błąd'}
           {data.stats.status === 'skipped' && 'Pominięty'}
         </div>
@@ -39,7 +40,7 @@ export function EtlNode({ id, data, selected }: NodeProps<EtlNodeType>) {
           style={{ top: `${((i + 1) * 100) / (inputs.length + 1)}%` }}
           title={port}
         >
-          {inputs.length > 1 && (
+          {inputs.length > 1 && category !== 'task' && (
             <span className="port-label port-in">
               {port}
               {optional.has(port) ? ' (opcj.)' : ''}
@@ -54,9 +55,12 @@ export function EtlNode({ id, data, selected }: NodeProps<EtlNodeType>) {
           type="source"
           position={Position.Right}
           style={{ top: `${((i + 1) * 100) / (outputs.length + 1)}%` }}
-          title={port}
+          title={OUTCOME_LABEL[port] ?? port}
+          className={category === 'task' ? `outcome-${port}` : undefined}
         >
-          {outputs.length > 1 && <span className="port-label port-out">{port}</span>}
+          {outputs.length > 1 && (
+            <span className="port-label port-out">{category === 'task' ? (OUTCOME_LABEL[port] ?? port) : port}</span>
+          )}
         </Handle>
       ))}
     </div>

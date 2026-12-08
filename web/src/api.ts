@@ -1,6 +1,7 @@
 // Typy i wywołania API serwera (src/etl_studio/server.py).
 
-export type Category = 'source' | 'transform' | 'target'
+export type Category = 'source' | 'transform' | 'target' | 'task'
+export type FlowKind = 'data' | 'control'
 
 export interface ComponentInfo {
   type: string
@@ -23,13 +24,22 @@ export interface FlowNode {
 export interface FlowEdge {
   from: string
   to: string
+  condition?: string
 }
 
 export interface Flow {
   id: string
   name?: string
+  kind?: FlowKind
+  parameters?: Record<string, unknown>
   nodes: FlowNode[]
   edges: FlowEdge[]
+}
+
+export interface FlowSummary {
+  id: string
+  name?: string
+  kind: FlowKind
 }
 
 export interface Problem {
@@ -44,6 +54,7 @@ export interface NodeStats {
   seconds: number
   rows_out: Record<string, number>
   error: string | null
+  message?: string | null
 }
 
 export interface Preview {
@@ -130,7 +141,7 @@ export const api = {
   testNotifications: (s: NotificationSettings) =>
     call<{ ok: boolean; message: string }>('POST', '/api/notifications/test', s),
   components: () => call<ComponentInfo[]>('GET', '/api/components'),
-  listFlows: () => call<{ id: string; name?: string }[]>('GET', '/api/flows'),
+  listFlows: () => call<FlowSummary[]>('GET', '/api/flows'),
   getFlow: (id: string) => call<Flow>('GET', `/api/flows/${encodeURIComponent(id)}`),
   saveFlow: (flow: Flow) => call<Flow>('PUT', `/api/flows/${encodeURIComponent(flow.id)}`, flow),
   validate: (flow: Flow) => call<{ problems: Problem[] }>('POST', '/api/validate', flow),

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -38,6 +38,8 @@ class Node(BaseModel):
 class Edge(BaseModel):
     from_: str = Field(alias="from")
     to: str
+    # Tylko w przepływie sterowania: warunek na zmiennych, np. "wiersze > 0".
+    condition: str | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -59,6 +61,11 @@ class Edge(BaseModel):
 class Flow(BaseModel):
     id: str
     name: str | None = None
+    # "data": przepływ danych (komponenty i porty z danymi);
+    # "control": przepływ sterowania (kroki połączone ścieżkami OK/Błąd/Zawsze).
+    kind: Literal["data", "control"] = "data"
+    # Parametry z wartościami domyślnymi; w konfiguracji używa się ich jako ${nazwa}.
+    parameters: dict[str, Any] = Field(default_factory=dict)
     nodes: list[Node]
     edges: list[Edge] = Field(default_factory=list)
 

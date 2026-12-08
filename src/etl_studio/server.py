@@ -40,6 +40,7 @@ class ScheduleIn(BaseModel):
 class FlowSummary(BaseModel):
     id: str
     name: str | None = None
+    kind: str = "data"
 
 
 def create_app(
@@ -85,19 +86,19 @@ def create_app(
         for p in sorted(flows.glob("*.json")):
             try:
                 data = json.loads(p.read_text(encoding="utf-8"))
-                out.append(FlowSummary(id=p.stem, name=data.get("name")))
+                out.append(FlowSummary(id=p.stem, name=data.get("name"), kind=data.get("kind", "data")))
             except (OSError, ValueError):
                 continue
         return out
 
-    @app.get("/api/flows/{flow_id}")
+    @app.get("/api/flows/{flow_id}", response_model_exclude_none=True)
     def get_flow(flow_id: str) -> Flow:
         p = path_for(flow_id)
         if not p.exists():
             raise HTTPException(404, "Nie ma takiego przepływu")
         return Flow.load(p)
 
-    @app.put("/api/flows/{flow_id}")
+    @app.put("/api/flows/{flow_id}", response_model_exclude_none=True)
     def save_flow(flow_id: str, flow: Flow) -> Flow:
         p = path_for(flow_id)
         if flow.id != flow_id:
@@ -228,7 +229,7 @@ def create_app(
     @app.post("/api/run")
     def run(flow: Flow) -> dict[str, Any]:
         try:
-            result = engine.run(flow, keep_outputs=True, connections=store)
+            result = engine.run(flow, keep_outputs=True, connections=store, flows_dir=flows)
         except engine.FlowInvalid as e:
             return {
                 "ok": False,

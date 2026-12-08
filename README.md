@@ -140,6 +140,35 @@ przez `ETL_DATABASE_URL`). Worker pobiera zadania atomowym `UPDATE`, scheduler c
 do kolejki przepływy z harmonogramów, których termin minął. Liczba równoległych przebiegów:
 `--workers N`.
 
+## Przepływ sterowania (kroki, warunki, pętle)
+
+Drugi rodzaj przepływu, jak Control Flow w SSIS: „Nowy…” → „Przepływ sterowania”. Zamiast
+komponentów danych układa się kroki:
+
+| Krok | Co robi |
+|---|---|
+| Uruchom przepływ | Uruchamia zapisany przepływ (danych albo sterowania); liczbę zapisanych wierszy może zapisać w zmiennej |
+| Wykonaj SQL | Wykonuje polecenie; pierwszą wartość wyniku (albo liczbę zmienionych wierszy) zapisuje w zmiennej |
+| Pętla „dla każdego” | Uruchamia przepływ dla każdej wartości z listy, wiersza zapytania SQL albo pliku pasującego do wzorca |
+| Ustaw zmienną | Wynik wyrażenia, np. `licznik + 1` |
+| Wyślij e-mail | Przez połączenie SMTP; temat i treść mogą zawierać `${zmienne}` |
+| Operacja na plikach | Kopiuj, przenieś, usuń (wzorce `*.csv`, `**`), utwórz katalog |
+| Pauza | Czeka podaną liczbę sekund |
+
+Każdy krok ma wyjścia **OK** (zielone), **Błąd** (czerwone) i **Zawsze** (niebieskie). Krok rusza,
+gdy wszystkie prowadzące do niego ścieżki są spełnione; inaczej jest pomijany. Kliknięcie ścieżki
+pozwala zmienić jej rodzaj i dodać warunek, np. `wiersze > 0 and status == 'nowy'` (operatory
+`== != < > <= >= and or not in`, funkcje `len int float str lower upper abs round min max`).
+Przebieg kończy się błędem, jeśli którykolwiek krok się nie udał, także gdy zadziałała ścieżka „Błąd”
+(dzięki temu przychodzi powiadomienie).
+
+**Parametry i zmienne.** W panelu po prawej (gdy nic nie jest zaznaczone) definiuje się parametry
+przepływu z wartościami domyślnymi. W dowolnym polu konfiguracji, także w przepływie danych, wpisuje się
+`${nazwa}`, np. `SELECT * FROM zamowienia WHERE dzien = '${dzien}'` albo `D:\wyniki\${kraj}.csv`.
+Uruchamiany przepływ dostaje wszystkie bieżące zmienne. Pętla ustawia `${element}` (nazwa do zmiany),
+`${element_nr}`, a dla plików także `${element_nazwa}`; dla zapytania SQL także każdą kolumnę wiersza.
+`$${` to dosłowne `${`. Z linii poleceń: `etl-studio run przeplyw.json -p dzien=2026-12-09`.
+
 ## Powiadomienia e-mail
 
 1. W panelu „Połączenia” kliknij „+ SMTP” i podaj serwer poczty (np. Gmail: `smtp.gmail.com`,
