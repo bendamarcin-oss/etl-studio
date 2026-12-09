@@ -421,6 +421,7 @@ function Editor() {
             onPaneClick={() => selectNode(null)}
             fitView
             fitViewOptions={{ maxZoom: 1 }}
+            deleteKeyCode={['Backspace', 'Delete']}
           >
             <Background gap={16} />
             <Controls />
@@ -475,6 +476,17 @@ function Editor() {
                 {selected.id} · {selectedInfo.type}
               </div>
               {selectedInfo.description && <p className="muted">{selectedInfo.description}</p>}
+              <button
+                className="danger-link"
+                onClick={() => {
+                  setNodes((nds) => nds.filter((n) => n.id !== selected.id))
+                  setEdges((eds) => eds.filter((e) => e.source !== selected.id && e.target !== selected.id))
+                  setSelectedId(null)
+                  invalidate()
+                }}
+              >
+                Usuń z przepływu
+              </button>
               {(viewNodes.find((n) => n.id === selected.id)?.data.problems ?? []).map((p, i) => (
                 <div key={i} className="problem">
                   {p}

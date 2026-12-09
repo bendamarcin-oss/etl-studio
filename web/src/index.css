@@ -152,3 +152,4 @@ input.narrow { width: 140px; }
 .kind-badge.data { background: #ddf4ff; color: #0a3069; }
 .etl-node-problem { max-width: 220px; margin-top: 4px; font-size: 11px; color: var(--danger); white-space: normal; }
 .problems a { color: inherit; }
+.danger-link { margin: 4px 0 8px; color: var(--danger); }
