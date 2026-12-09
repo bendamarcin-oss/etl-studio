@@ -271,7 +271,7 @@ function Editor() {
       const { problems: p } = await api.validate(currentFlow())
       setRun(null)
       setProblems(p)
-      setMessage(p.length ? `Znaleziono problemy: ${p.length}.` : 'Przepływ jest poprawny.')
+      setMessage(p.length ? `Znaleziono problemy: ${p.length}. Szczegóły w panelu po prawej.` : 'Przepływ jest poprawny.')
     })
 
   const execute = () =>
@@ -282,7 +282,7 @@ function Editor() {
       const failed = res.nodes.find((n) => n.status === 'failed')
       setMessage(
         res.problems.length
-          ? `Przepływ ma błędy (${res.problems.length}), nie uruchomiono.`
+          ? `Nie uruchomiono: ${res.problems[0].node ? `[${res.problems[0].node}] ` : ''}${res.problems[0].message}${res.problems.length > 1 ? ` (i ${res.problems.length - 1} więcej, lista po prawej)` : ''}`
           : res.ok
             ? (flowKind === 'control' ? 'Przebieg zakończony.' : 'Przebieg zakończony. Kliknij połączenie, żeby zobaczyć dane.')
             : `Przebieg przerwany w „${failed?.node}”: ${failed?.error}`,
@@ -293,7 +293,8 @@ function Editor() {
   const selectedInfo = selected ? byType[selected.data.type] : undefined
   const selectedEdge = flowKind === 'control' ? edges.find((e) => e.id === selectedEdgeId) : undefined
   const selectedStats = run?.nodes.find((s) => s.node === selectedId)
-  const flowProblems = problems.filter((p) => !p.node)
+  // Wszystkie problemy, z nazwą kroku, w jednym miejscu (problem kroku jest też zaznaczony na kanwie).
+  const flowProblems = problems
   const preview = previewRef ? run?.previews[previewRef] : undefined
 
   return (
@@ -436,7 +437,15 @@ function Editor() {
               <h3>Problemy przepływu</h3>
               <ul>
                 {flowProblems.map((p, i) => (
-                  <li key={i}>{p.message}</li>
+                  <li key={i}>
+                    {p.node ? (
+                      <a href="#" onClick={(e) => (e.preventDefault(), selectNode(p.node))}>
+                        <strong>{p.node}</strong>
+                      </a>
+                    ) : null}
+                    {p.node ? ': ' : ''}
+                    {p.message}
+                  </li>
                 ))}
               </ul>
             </div>
