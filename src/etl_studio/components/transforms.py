@@ -298,7 +298,8 @@ class Cast(Component):
             e = pl.col(col.column)
             if col.decimal_comma and target in (pl.Float64, pl.Int64):
                 e = e.cast(pl.String).str.replace_all(r"[\s ]", "").str.replace(",", ".")
-            if target in (pl.Date, pl.Datetime) and col.format:
+            if target in (pl.Date, pl.Datetime):
+                # Tekst na datę: polars nie rzutuje tekstu na datę przez cast; bez formatu rozpoznaje ISO.
                 e = e.cast(pl.String).str.strptime(target, col.format, strict=c.strict)
             elif target in (pl.Float64, pl.Int64) and col.decimal_comma:
                 e = e.cast(pl.Float64, strict=c.strict)
@@ -308,3 +309,41 @@ class Cast(Component):
                 e = e.cast(target, strict=c.strict)
             exprs.append(e.alias(col.column))
         return {"out": inputs["in"].with_columns(exprs)}
+
+
+@register
+class Explode(Component):
+    type = "transform.explode"
+    category = Category.TRANSFORM
+    title = "Rozwiń listę"
+    description = (
+        "Kolumna z listą (np. 'rates' z API) staje się osobnymi wierszami; "
+        "pola obiektów stają się kolumnami. Pozostałe kolumny są powielane."
+    )
+    inputs = ("in",)
+    outputs = ("out",)
+
+    class Config(BaseModel):
+        column: str = Field(title="Kolumna z listą")
+        unnest: bool = Field(True, title="Rozbij obiekty na kolumny")
+        prefix: str | None = Field(None, title="Prefiks nowych kolumn", description="np. 'rate_' przy konflikcie nazw")
+
+    def execute(self, inputs):
+        c = self.config
+        lf = inputs["in"]
+        schema = lf.collect_schema()
+        if c.column not in schema:
+            raise ValueError(f"Brak kolumny {c.column!r}. Dostępne: {', '.join(schema.names())}")
+        lf = lf.explode(c.column)
+        inner = schema[c.column]
+        inner = getattr(inner, "inner", inner)
+        if c.unnest and isinstance(inner, pl.Struct):
+            fields = [f.name for f in inner.fields]
+            names = [f"{c.prefix or ''}{f}" for f in fields]
+            clash = set(names) & (set(schema.names()) - {c.column})
+            if clash:
+                raise ValueError(f"Kolumny już istnieją: {', '.join(sorted(clash))}; ustaw prefiks")
+            lf = lf.with_columns(
+                [pl.col(c.column).struct.field(f).alias(n) for f, n in zip(fields, names)]
+            ).drop(c.column)
+        return {"out": lf}

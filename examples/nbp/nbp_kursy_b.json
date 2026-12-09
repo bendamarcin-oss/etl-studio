@@ -1,0 +1,50 @@
+{
+  "id": "nbp_kursy_b",
+  "name": "NBP: kursy walut tabeli B",
+  "kind": "data",
+  "parameters": {
+    "data_od": "2026-11-01",
+    "data_do": "2026-12-09"
+  },
+  "nodes": [
+    {"id": "nbp_api", "type": "source.rest", "position": {"x": 40, "y": 160},
+     "config": {"url": "https://api.nbp.pl/api/exchangerates/tables/B/${data_od}/${data_do}/",
+                "params": {"format": "json"}, "headers": {"Accept": "application/json"}}},
+    {"id": "rozwin_kursy", "type": "transform.explode", "position": {"x": 280, "y": 160},
+     "config": {"column": "rates"}},
+    {"id": "kolumny", "type": "transform.select", "position": {"x": 520, "y": 160},
+     "config": {"columns": ["no", "effectiveDate", "currency", "code", "mid"],
+                "rename": {"no": "numer_tabeli", "effectiveDate": "data_kursu", "currency": "waluta",
+                           "code": "kod_waluty", "mid": "kurs_sredni"}}},
+    {"id": "typy", "type": "transform.cast", "position": {"x": 760, "y": 160},
+     "config": {"columns": [{"column": "data_kursu", "to": "data"}]}},
+    {"id": "kursy_stg", "type": "target.sql", "position": {"x": 1010, "y": 60},
+     "config": {"connection": "EXCH", "db_schema": "Exchange", "table": "Kursy_walut_stg",
+                "mode": "upsert", "key": ["kod_waluty", "data_kursu"], "create_table": false}},
+    {"id": "agregacja", "type": "transform.aggregate", "position": {"x": 1010, "y": 270},
+     "config": {"group_by": ["kod_waluty"], "aggregations": [
+        {"name": "waluta", "expression": "max(waluta)"},
+        {"name": "kurs_min", "expression": "min(kurs_sredni)"},
+        {"name": "kurs_max", "expression": "max(kurs_sredni)"},
+        {"name": "kurs_avg", "expression": "avg(kurs_sredni)"},
+        {"name": "liczba_notowan", "expression": "count(kurs_sredni)"}]}},
+    {"id": "okres", "type": "transform.derive", "position": {"x": 1250, "y": 270},
+     "config": {"columns": [{"name": "data_od", "expression": "'${data_od}'"},
+                            {"name": "data_do", "expression": "'${data_do}'"}]}},
+    {"id": "typy_okresu", "type": "transform.cast", "position": {"x": 1490, "y": 270},
+     "config": {"columns": [{"column": "data_od", "to": "data"}, {"column": "data_do", "to": "data"}]}},
+    {"id": "kursy_agg", "type": "target.sql", "position": {"x": 1730, "y": 270},
+     "config": {"connection": "EXCH", "db_schema": "Exchange", "table": "Kursy_walut_agg",
+                "mode": "upsert", "key": ["kod_waluty", "data_od", "data_do"], "create_table": false}}
+  ],
+  "edges": [
+    {"from": "nbp_api.out", "to": "rozwin_kursy.in"},
+    {"from": "rozwin_kursy.out", "to": "kolumny.in"},
+    {"from": "kolumny.out", "to": "typy.in"},
+    {"from": "typy.out", "to": "kursy_stg.in"},
+    {"from": "typy.out", "to": "agregacja.in"},
+    {"from": "agregacja.out", "to": "okres.in"},
+    {"from": "okres.out", "to": "typy_okresu.in"},
+    {"from": "typy_okresu.out", "to": "kursy_agg.in"}
+  ]
+}

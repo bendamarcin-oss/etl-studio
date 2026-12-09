@@ -169,6 +169,14 @@ Uruchamiany przepływ dostaje wszystkie bieżące zmienne. Pętla ustawia `${ele
 `${element_nr}`, a dla plików także `${element_nazwa}`; dla zapytania SQL także każdą kolumnę wiersza.
 `$${` to dosłowne `${`. Z linii poleceń: `etl-studio run przeplyw.json -p dzien=2026-12-09`.
 
+## Przykład: kursy walut NBP do SQL Server
+
+`examples/nbp/` zawiera gotowy przykład: pobranie tabeli B kursów NBP z zakresu dat (parametry
+`data_od`, `data_do`; tabela B wychodzi raz w tygodniu, w środę; zakres najwyżej 93 dni), zapis do
+`Exchange.Kursy_walut_stg` (upsert po walucie i dacie) i agregaty MIN/MAX/AVG po kodzie waluty do
+`Exchange.Kursy_walut_agg`. Przepływ sterowania `nbp_kursy` najpierw tworzy schemat i tabele (jeśli ich
+nie ma), potem uruchamia przepływ danych `nbp_kursy_b`. Wymaga połączenia SQL o nazwie `EXCH`.
+
 ## Powiadomienia e-mail
 
 1. W panelu „Połączenia” kliknij „+ SMTP” i podaj serwer poczty (np. Gmail: `smtp.gmail.com`,
