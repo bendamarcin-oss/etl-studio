@@ -42,6 +42,16 @@ export interface FlowSummary {
   kind: FlowKind
 }
 
+export interface FlowOverview {
+  id: string
+  name?: string | null
+  kind: FlowKind
+  nodes: number
+  modified: string
+  schedule: (Schedule & { description: string }) | null
+  last_run: RunRecord | null
+}
+
 export interface Problem {
   node: string | null
   message: string
@@ -140,6 +150,7 @@ export const api = {
   saveNotifications: (s: NotificationSettings) => call<NotificationSettings>('PUT', '/api/notifications', s),
   testNotifications: (s: NotificationSettings) =>
     call<{ ok: boolean; message: string }>('POST', '/api/notifications/test', s),
+  overview: () => call<FlowOverview[]>('GET', '/api/overview'),
   components: () => call<ComponentInfo[]>('GET', '/api/components'),
   listFlows: () => call<FlowSummary[]>('GET', '/api/flows'),
   getFlow: (id: string) => call<Flow>('GET', `/api/flows/${encodeURIComponent(id)}`),
