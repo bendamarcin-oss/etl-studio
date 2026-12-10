@@ -1,0 +1,18 @@
+{
+  "id": "nbp_kursy",
+  "name": "NBP: tabele i import kursów",
+  "kind": "control",
+  "parameters": {
+    "data_od": "2026-11-01",
+    "data_do": "2026-12-09"
+  },
+  "nodes": [
+    {"id": "utworz_tabele", "type": "task.sql", "position": {"x": 40, "y": 140},
+     "config": {"connection": "EXCH", "sql": "IF SCHEMA_ID(N'Exchange') IS NULL EXEC(N'CREATE SCHEMA Exchange');\n\nIF OBJECT_ID(N'Exchange.Kursy_walut_stg', N'U') IS NULL\nCREATE TABLE Exchange.Kursy_walut_stg (\n    numer_tabeli     varchar(20)    NOT NULL,\n    data_kursu       date           NOT NULL,\n    waluta           nvarchar(100)  NOT NULL,\n    kod_waluty       char(3)        NOT NULL,\n    kurs_sredni      decimal(18, 8) NOT NULL,\n    data_zaladowania datetime2(0)   NOT NULL CONSTRAINT DF_Kursy_walut_stg_zal DEFAULT SYSDATETIME(),\n    CONSTRAINT PK_Kursy_walut_stg PRIMARY KEY (kod_waluty, data_kursu)\n);\n\nIF OBJECT_ID(N'Exchange.Kursy_walut_agg', N'U') IS NULL\nCREATE TABLE Exchange.Kursy_walut_agg (\n    kod_waluty       char(3)        NOT NULL,\n    waluta           nvarchar(100)  NOT NULL,\n    data_od          date           NOT NULL,\n    data_do          date           NOT NULL,\n    kurs_min         decimal(18, 8) NOT NULL,\n    kurs_max         decimal(18, 8) NOT NULL,\n    kurs_avg         decimal(18, 8) NOT NULL,\n    liczba_notowan   int            NOT NULL,\n    data_zaladowania datetime2(0)   NOT NULL CONSTRAINT DF_Kursy_walut_agg_zal DEFAULT SYSDATETIME(),\n    CONSTRAINT PK_Kursy_walut_agg PRIMARY KEY (kod_waluty, data_od, data_do)\n);"}},
+    {"id": "import_kursow", "type": "task.run_flow", "position": {"x": 340, "y": 140},
+     "config": {"flow": "nbp_kursy_b", "rows_variable": "wiersze"}}
+  ],
+  "edges": [
+    {"from": "utworz_tabele.ok", "to": "import_kursow.in"}
+  ]
+}

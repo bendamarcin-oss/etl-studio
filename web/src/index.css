@@ -150,3 +150,6 @@ input.narrow { width: 140px; }
 .react-flow__edge.edge-done .react-flow__edge-path { stroke: #0969da; stroke-width: 2; }
 .kind-badge { font-size: 11px; padding: 2px 6px; border-radius: 10px; background: #fff8c5; color: #7d4e00; }
 .kind-badge.data { background: #ddf4ff; color: #0a3069; }
+.etl-node-problem { max-width: 220px; margin-top: 4px; font-size: 11px; color: var(--danger); white-space: normal; }
+.problems a { color: inherit; }
+.danger-link { margin: 4px 0 8px; color: var(--danger); }

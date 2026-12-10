@@ -24,6 +24,7 @@ export function EtlNode({ id, data, selected }: NodeProps<EtlNodeType>) {
       <div className="etl-node-cat">{CATEGORY_LABEL[category]}</div>
       <div className="etl-node-title">{info?.title ?? data.type}</div>
       <div className="etl-node-id">{id}</div>
+      {!!data.problems?.length && <div className="etl-node-problem">{data.problems[0]}</div>}
       {data.stats && (
         <div className="etl-node-stats">
           {data.stats.status === 'ok' && (data.stats.message ?? `${data.stats.seconds.toFixed(3)} s`)}
