@@ -42,6 +42,15 @@ przebiegi (status, czas, wiersze na węzłach, błędy) i pozwala ustawić harmo
 Harmonogram działa, dopóki działa serwer (`etl-studio-server`). Po restarcie przebiegi
 przerwane w trakcie są oznaczane jako nieudane, a zaległe terminy uruchamiane raz.
 
+## Praca w edytorze
+
+Na starcie widać ekran **Przepływy**: wszystkie zapisane przepływy z rodzajem, harmonogramem (opis po polsku,
+najbliższe uruchomienie, przełącznik włącz/wyłącz) i ostatnim przebiegiem (status, kiedy, ile trwał). Jest
+wyszukiwarka, filtry (z harmonogramem, z błędem, dane, sterowanie) oraz akcje „Otwórz” i „▶ W tle”.
+W **Edytorze** nazwę zmienia się na pasku; obok widać, czy są niezapisane zmiany. **Ctrl+S** zapisuje,
+komunikaty pojawiają się w dymkach w prawym dolnym rogu. Identyfikator (nazwę pliku) ustala się
+w panelu „Przepływ” po prawej przed pierwszym zapisem.
+
 ## Rozwój edytora
 
 Kod edytora jest w `web/` (wymaga Node.js 22+). Tryb deweloperski: `uv run etl-studio-server`

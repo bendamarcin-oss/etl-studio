@@ -126,6 +126,33 @@ def create_app(
             raise HTTPException(404, "Nie ma takiego przebiegu")
         return run
 
+    @app.get("/api/overview")
+    def overview() -> list[dict[str, Any]]:
+        """Lista przepływów z harmonogramem i ostatnim przebiegiem (ekran „Przepływy”)."""
+        from datetime import datetime, timezone
+
+        from .cronfmt import describe
+
+        scheds = {s["flow_id"]: s for s in jobs.list_schedules()}
+        out = []
+        for p in sorted(flows.glob("*.json")):
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            sched = scheds.get(p.stem)
+            last = jobs.list_runs(p.stem, 1)
+            out.append({
+                "id": p.stem,
+                "name": data.get("name"),
+                "kind": data.get("kind", "data"),
+                "nodes": len(data.get("nodes", [])),
+                "modified": datetime.fromtimestamp(p.stat().st_mtime, timezone.utc).isoformat(),
+                "schedule": {**sched, "description": describe(sched["cron"])} if sched else None,
+                "last_run": last[0] if last else None,
+            })
+        return out
+
     @app.get("/api/schedules")
     def list_schedules() -> list[dict[str, Any]]:
         return jobs.list_schedules()

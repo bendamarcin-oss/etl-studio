@@ -65,3 +65,24 @@ def test_connections_api(client):
     assert client.delete("/api/connections/db").json() == {"ok": True}
     assert client.get("/api/connections").json() == {}
     assert client.get("/api/flows").json() == []  # plik połączeń nie jest przepływem
+
+
+def test_overview(client):
+    from etl_studio.cronfmt import describe
+
+    assert describe("0 7 * * *") == "codziennie o 7:00"
+    assert describe("30 7 * * 1-5") == "w dni robocze o 7:30"
+    assert describe("*/15 * * * *") == "co 15 minut"
+    assert describe("0 8 * * 1") == "w poniedziałki o 8:00"
+    assert describe("0 6,18 * * *") == "codziennie o 6:00 i 18:00"
+    assert describe("5 4 1 2 *") == "5 4 1 2 *"
+
+    flow = {"id": "a", "name": "A", "nodes": [{"id": "x", "type": "source.inline", "config": {"rows": [{"n": 1}]}}]}
+    client.put("/api/flows/a", json=flow)
+    client.put("/api/flows/b", json={"id": "b", "kind": "control", "nodes": []})
+    client.put("/api/flows/a/schedule", json={"cron": "0 7 * * *", "timezone": "Europe/Warsaw", "enabled": True})
+    client.post("/api/flows/a/runs")
+    ov = {f["id"]: f for f in client.get("/api/overview").json()}
+    assert ov["a"]["schedule"]["description"] == "codziennie o 7:00" and ov["a"]["schedule"]["enabled"]
+    assert ov["a"]["last_run"]["status"] in ("queued", "running", "ok") and ov["a"]["nodes"] == 1
+    assert ov["b"]["kind"] == "control" and ov["b"]["schedule"] is None and ov["b"]["last_run"] is None

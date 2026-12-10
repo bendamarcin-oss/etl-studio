@@ -14,7 +14,7 @@ import {
   type IsValidConnection,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import {
   api,
   type Category,
@@ -29,6 +29,7 @@ import { ConnectionEditor, type EditingConnection } from './ConnectionEditor'
 import { prepareForm } from './schema'
 import { DataPreview } from './DataPreview'
 import { EdgePanel, ParametersPanel } from './FlowPanels'
+import { FlowsHome } from './FlowsHome'
 import { NotificationsPanel } from './NotificationsPanel'
 import { RunsPanel } from './RunsPanel'
 import { ComponentsContext, EtlNode } from './EtlNode'
@@ -68,7 +69,10 @@ function Editor() {
   const [previewRef, setPreviewRef] = useState<string | null>(null)
   const [run, setRun] = useState<RunResponse | null>(null)
   const [problems, setProblems] = useState<Problem[]>([])
-  const [message, setMessage] = useState('')
+  const [toasts, setToasts] = useState<{ id: number; text: string; error: boolean }[]>([])
+  const [view, setView] = useState<'flows' | 'editor'>('flows')
+  const [saved, setSaved] = useState<string | null>(null) // zapisana wersja (JSON) do wykrywania zmian
+  const fitPending = useRef(false)
   const [busy, setBusy] = useState(false)
   const [connections, setConnections] = useState<Record<string, ConnectionData>>({})
   const [connTypes, setConnTypes] = useState<Record<string, Record<string, unknown>>>({})
@@ -76,6 +80,15 @@ function Editor() {
   const [showRuns, setShowRuns] = useState(false)
   const [showNotify, setShowNotify] = useState(false)
   const [runsKey, setRunsKey] = useState(0)
+
+  // Komunikaty jako dymki w rogu: zwykłe znikają po 5 s, błędy po zamknięciu.
+  const setMessage = useCallback((text: string) => {
+    if (!text) return
+    const error = /^(Błąd|Nie uruchomiono|Przebieg przerwany|Brak połączenia|Znaleziono problemy)/.test(text)
+    const id = Date.now() + Math.random()
+    setToasts((t) => [...t.slice(-3), { id, text, error }])
+    if (!error) setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 5000)
+  }, [])
 
   const byType = useMemo(() => Object.fromEntries(components.map((c) => [c.type, c])), [components])
 
@@ -223,6 +236,8 @@ function Editor() {
     withBusy(async () => {
       const flow = await api.getFlow(id)
       const { nodes: n, edges: e } = toCanvas(flow)
+      setSaved(JSON.stringify(toFlow(flow.id, flow.name ?? flow.id, flow.kind ?? 'data', flow.parameters ?? {}, n, e)))
+      setView('editor')
       setFlowId(flow.id)
       setFlowName(flow.name ?? flow.id)
       setFlowKind(flow.kind ?? 'data')
@@ -232,11 +247,13 @@ function Editor() {
       setEdges(e)
       setSelectedId(null)
       invalidate()
-      setMessage(`Wczytano „${flow.name ?? flow.id}”.`)
-      requestAnimationFrame(() => fitView({ padding: 0.2, maxZoom: 1 }))
+      fitPending.current = true
     })
 
   const newFlow = (kind: FlowKind) => {
+    if (!confirmDiscard()) return
+    setSaved(null)
+    setView('editor')
     setFlowKind(kind)
     setParameters({})
     setSelectedEdgeId(null)
@@ -246,19 +263,22 @@ function Editor() {
     setEdges([])
     setSelectedId(null)
     invalidate()
-    setMessage('')
   }
 
   const save = () =>
     withBusy(async () => {
-      await api.saveFlow(currentFlow())
+      const flow = currentFlow()
+      await api.saveFlow(flow)
+      setSaved(JSON.stringify(flow))
       setFlows(await api.listFlows())
       setMessage(`Zapisano „${flowName}”.`)
     })
 
   const runInBackground = () =>
     withBusy(async () => {
-      await api.saveFlow(currentFlow())
+      const flow = currentFlow()
+      await api.saveFlow(flow)
+      setSaved(JSON.stringify(flow))
       setFlows(await api.listFlows())
       const run = await api.enqueueRun(flowId)
       openRuns()
@@ -289,6 +309,44 @@ function Editor() {
       )
     })
 
+  const dirty = useMemo(() => JSON.stringify(currentFlow()) !== saved, [currentFlow, saved])
+  const isNew = saved === null
+  function confirmDiscard() {
+    return !(dirty && nodes.length > 0) || window.confirm('Masz niezapisane zmiany w bieżącym przepływie. Porzucić je?')
+  }
+  const openFlow = (id: string) => {
+    if (id === flowId && !isNew) return setView('editor')
+    if (confirmDiscard()) loadFlow(id)
+  }
+
+  // Dopasowanie widoku po wczytaniu, gdy kanwa jest już widoczna (na liście jest ukryta).
+  useEffect(() => {
+    if (view !== 'editor' || !fitPending.current || nodes.length === 0) return
+    fitPending.current = false
+    // Chwila na zmierzenie węzłów po pokazaniu kanwy.
+    setTimeout(() => fitView({ padding: 0.15, maxZoom: 1 }), 60)
+  }, [view, nodes, fitView])
+
+  // Ctrl+S zapisuje przepływ (w edytorze).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        if (view === 'editor' && !busy) save()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  // Ostrzeżenie przy zamykaniu karty z niezapisanymi zmianami.
+  useEffect(() => {
+    if (!dirty || nodes.length === 0) return
+    const onBefore = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener('beforeunload', onBefore)
+    return () => window.removeEventListener('beforeunload', onBefore)
+  }, [dirty, nodes.length])
+
   const selected = nodes.find((n) => n.id === selectedId)
   const selectedInfo = selected ? byType[selected.data.type] : undefined
   const selectedEdge = flowKind === 'control' ? edges.find((e) => e.id === selectedEdgeId) : undefined
@@ -299,49 +357,72 @@ function Editor() {
 
   return (
     <ComponentsContext.Provider value={byType}>
-      <div className="app">
+      <div className={`app ${view === 'flows' ? 'view-flows' : ''}`}>
         <header className="toolbar">
           <strong className="brand">ETL Studio</strong>
-          <select value="" onChange={(e) => e.target.value && loadFlow(e.target.value)} disabled={busy}>
-            <option value="">Otwórz przepływ…</option>
-            {flows.map((f) => (
-              <option key={f.id} value={f.id}>
-                {(f.kind === 'control' ? '⚙ ' : '') + (f.name ?? f.id)}
-              </option>
-            ))}
-          </select>
-          <select value="" onChange={(e) => e.target.value && newFlow(e.target.value as FlowKind)} disabled={busy}>
-            <option value="">Nowy…</option>
-            <option value="data">Przepływ danych</option>
-            <option value="control">Przepływ sterowania</option>
-          </select>
-          <span className={`kind-badge ${flowKind}`}>{flowKind === 'control' ? 'Sterowanie' : 'Dane'}</span>
-          <label>
-            Nazwa <input value={flowName} onChange={(e) => setFlowName(e.target.value)} />
-          </label>
-          <label>
-            Id <input value={flowId} onChange={(e) => setFlowId(e.target.value)} className="narrow" />
-          </label>
-          <button onClick={save} disabled={busy}>
-            Zapisz
-          </button>
-          <button onClick={validate} disabled={busy}>
-            Sprawdź
-          </button>
-          <button onClick={execute} disabled={busy || nodes.length === 0} className="primary">
-            {busy ? 'Pracuję…' : 'Uruchom'}
-          </button>
-          <button onClick={runInBackground} disabled={busy || nodes.length === 0} title="Zapisuje przepływ i uruchamia go w tle">
-            Uruchom w tle
-          </button>
-          <button onClick={openRuns} disabled={busy}>
-            Historia i harmonogram
-          </button>
-          <button onClick={openNotify} disabled={busy}>
-            Powiadomienia
-          </button>
-          <span className="message">{message}</span>
+          <div className="segmented">
+            <button className={view === 'flows' ? 'active' : ''} onClick={() => setView('flows')}>
+              Przepływy
+            </button>
+            <button className={view === 'editor' ? 'active' : ''} onClick={() => setView('editor')}>
+              Edytor
+            </button>
+          </div>
+          {view === 'editor' && (
+            <>
+              <div className="flow-title">
+                <span className={`kind-badge ${flowKind}`}>{flowKind === 'control' ? 'Sterowanie' : 'Dane'}</span>
+                <input
+                  className="title-input"
+                  value={flowName}
+                  onChange={(e) => setFlowName(e.target.value)}
+                  title="Nazwa przepływu (kliknij, żeby zmienić)"
+                  size={Math.max(12, flowName.length + 1)}
+                />
+                <span className={`save-state ${dirty ? 'dirty' : ''}`} title={isNew ? 'Jeszcze nie zapisany' : dirty ? 'Niezapisane zmiany' : 'Zapisano'}>
+                  {isNew ? 'nowy, niezapisany' : dirty ? '● niezapisane zmiany' : '✓ zapisano'}
+                </span>
+              </div>
+              <div className="toolbar-group">
+                <button onClick={validate} disabled={busy} title="Sprawdź poprawność bez uruchamiania">
+                  Sprawdź
+                </button>
+                <button onClick={execute} disabled={busy || nodes.length === 0} className="primary" title="Uruchom teraz w edytorze (podgląd danych)">
+                  {busy ? 'Pracuję…' : '▶ Uruchom'}
+                </button>
+                <button onClick={runInBackground} disabled={busy || nodes.length === 0} title="Zapisuje przepływ i uruchamia go w tle (z historią i powiadomieniami)">
+                  W tle
+                </button>
+              </div>
+              <div className="toolbar-group">
+                <button onClick={save} disabled={busy} className={dirty ? 'attention' : ''} title="Zapisz (Ctrl+S)">
+                  Zapisz
+                </button>
+              </div>
+              <div className="toolbar-group icons">
+                <button onClick={openRuns} disabled={busy} title="Historia przebiegów i harmonogram" className={showRuns ? 'active' : ''}>
+                  🕒 Historia
+                </button>
+                <button onClick={openNotify} disabled={busy} title="Powiadomienia e-mail" className={showNotify ? 'active' : ''}>
+                  🔔
+                </button>
+              </div>
+            </>
+          )}
         </header>
+        {view === 'flows' && (
+          <FlowsHome currentId={isNew ? null : flowId} onOpen={openFlow} onNew={newFlow} notify={setMessage} />
+        )}
+        <div className="toasts">
+          {toasts.map((t) => (
+            <div key={t.id} className={`toast ${t.error ? 'error' : ''}`}>
+              <span>{t.text}</span>
+              <button onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))} title="Zamknij">
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
 
         <aside className="palette">
           {CATEGORIES[flowKind].map((cat) => (
@@ -519,6 +600,8 @@ function Editor() {
             />
           ) : (
             <ParametersPanel
+              flowId={flowId}
+              onFlowIdChange={isNew ? setFlowId : undefined}
               kind={flowKind}
               parameters={parameters}
               onChange={(p) => {

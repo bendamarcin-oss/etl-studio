@@ -10,13 +10,16 @@ function parseValue(text: string): unknown {
 }
 
 interface ParamsProps {
+  flowId: string
+  /** Tylko dla nowego, niezapisanego przepływu: identyfikator to nazwa pliku. */
+  onFlowIdChange?: (id: string) => void
   parameters: Record<string, unknown>
   onChange: (p: Record<string, unknown>) => void
   kind: 'data' | 'control'
 }
 
 /** Parametry przepływu (nazwa = wartość domyślna), używane w konfiguracji jako ${nazwa}. */
-export function ParametersPanel({ parameters, onChange, kind }: ParamsProps) {
+export function ParametersPanel({ flowId, onFlowIdChange, parameters, onChange, kind }: ParamsProps) {
   const [rows, setRows] = useState<[string, string][]>(() =>
     Object.entries(parameters).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]),
   )
@@ -32,6 +35,16 @@ export function ParametersPanel({ parameters, onChange, kind }: ParamsProps) {
 
   return (
     <div className="params-panel">
+      <h3>Przepływ</h3>
+      <label className="field">
+        Identyfikator (nazwa pliku)
+        <input
+          value={flowId}
+          disabled={!onFlowIdChange}
+          onChange={(e) => onFlowIdChange?.(e.target.value.replace(/[^A-Za-z0-9_-]/g, '-'))}
+          title={onFlowIdChange ? 'Ustal przed pierwszym zapisem' : 'Identyfikatora zapisanego przepływu nie zmienia się'}
+        />
+      </label>
       <h3>Parametry przepływu</h3>
       <p className="muted">
         {kind === 'control'
