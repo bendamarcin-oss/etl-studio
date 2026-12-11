@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from .. import expr
 from ..component import connection_field
-from ..control import Task, TaskContext
+from ..control import Task, TaskConfig, TaskContext
 from ..registry import register
 
 VAR_NAME = r"^[A-Za-z_][A-Za-z0-9_]*$"
@@ -35,7 +35,7 @@ class RunFlowTask(Task):
     title = "Uruchom przepływ"
     description = "Uruchamia zapisany przepływ (danych albo sterowania) z parametrami."
 
-    class Config(BaseModel):
+    class Config(TaskConfig):
         flow: str = flow_field()
         parameters: dict[str, str] = Field(
             default_factory=dict, title="Parametry",
@@ -59,7 +59,7 @@ class ExecuteSqlTask(Task):
     title = "Wykonaj SQL"
     description = "Wykonuje polecenie SQL; pierwszą wartość wyniku zapisuje w zmiennej."
 
-    class Config(BaseModel):
+    class Config(TaskConfig):
         connection: str = connection_field("sql")
         sql: str = Field(title="SQL", json_schema_extra={"format": "textarea"})
         result_variable: str | None = Field(
@@ -93,7 +93,7 @@ class ForEachTask(Task):
     title = "Pętla „dla każdego”"
     description = "Uruchamia przepływ dla każdej wartości z listy, wiersza zapytania albo pliku."
 
-    class Config(BaseModel):
+    class Config(TaskConfig):
         source: Literal["list", "sql", "files"] = Field(
             "list", title="Po czym", description="list: wartości; sql: wiersze zapytania; files: pliki pasujące do wzorca"
         )
@@ -158,14 +158,22 @@ class SetVariableTask(Task):
     title = "Ustaw zmienną"
     description = "Ustawia zmienną na wynik wyrażenia, np. licznik + 1 albo 'raport_' + dzien."
 
-    class Config(BaseModel):
+    class Config(TaskConfig):
         name: str = Field(title="Zmienna", pattern=VAR_NAME)
-        expression: str = Field(title="Wyrażenie", description="np. 42, 'tekst', wiersze * 2, len(lista) > 0")
+        expression: str = Field(
+            title="Wyrażenie", description="np. 42, 'tekst', wiersze * 2, add_days(ostatnia, 1), today()"
+        )
+        remember: bool = Field(
+            False, title="Zapamiętaj na następne przebiegi",
+            description="Wartość zostanie zapisana, gdy cały przebieg się uda, i wczytana przy następnym",
+        )
 
     def run(self, ctx: TaskContext) -> str | None:
         value = expr.evaluate(self.config.expression, ctx.variables)
         ctx.variables[self.config.name] = value
-        return f"{self.config.name} = {value!r}"
+        if self.config.remember:
+            ctx.remember(self.config.name, value)
+        return f"{self.config.name} = {value!r}" + (" (zapamiętana)" if self.config.remember else "")
 
 
 @register
@@ -174,7 +182,7 @@ class SendEmailTask(Task):
     title = "Wyślij e-mail"
     description = "Wysyła wiadomość przez połączenie SMTP. Treść może zawierać ${zmienne}."
 
-    class Config(BaseModel):
+    class Config(TaskConfig):
         connection: str = connection_field("smtp")
         to: str = Field(title="Do", description="Adresy oddzielone przecinkami")
         subject: str = Field(title="Temat")
@@ -193,7 +201,7 @@ class FileTask(Task):
     title = "Operacja na plikach"
     description = "Kopiuje, przenosi albo usuwa pliki pasujące do wzorca; tworzy katalog."
 
-    class Config(BaseModel):
+    class Config(TaskConfig):
         operation: Literal["copy", "move", "delete", "mkdir"] = Field("copy", title="Operacja")
         source: str = Field(title="Źródło", description=r"Plik albo wzorzec, np. D:\wejscie\*.csv (dla mkdir: katalog)")
         target: str | None = Field(None, title="Katalog docelowy", description="Dla copy i move")
@@ -228,7 +236,7 @@ class WaitTask(Task):
     title = "Pauza"
     description = "Czeka podaną liczbę sekund."
 
-    class Config(BaseModel):
+    class Config(TaskConfig):
         seconds: float = Field(5, title="Sekundy", ge=0, le=86400)
 
     def run(self, ctx: TaskContext) -> str | None:

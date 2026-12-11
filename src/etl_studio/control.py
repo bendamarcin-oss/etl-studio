@@ -16,7 +16,7 @@ from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import Any, ClassVar
 
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from . import expr, registry
 from .component import Category, Component
@@ -38,6 +38,12 @@ class TaskContext:
     flows_dir: Path | None
     depth: int = 0
     log: list[str] = field(default_factory=list)
+    state: Any = None  # magazyn zapamiętanych zmiennych (JobStore) albo None
+    persist: dict[str, Any] = field(default_factory=dict)  # do zapisania po udanym przebiegu
+
+    def remember(self, name: str, value: Any) -> None:
+        """Zmienna zapamiętana na następne przebiegi (zapis dopiero, gdy cały przebieg się uda)."""
+        self.persist[name] = value
 
     def connection(self, name: str, kind: str):
         return self.run_context.connection(name, kind)
@@ -58,13 +64,23 @@ class TaskContext:
             raise RecursionError(f"Za głębokie zagnieżdżenie przepływów (> {MAX_DEPTH}); czy przepływ nie wywołuje sam siebie?")
         flow = self.load_flow(flow_id)
         result = engine.run(
-            flow, connections=self.connections, params=params, flows_dir=self.flows_dir, depth=self.depth + 1
+            flow, connections=self.connections, params=params, flows_dir=self.flows_dir, depth=self.depth + 1,
+            state=self.state,
         )
         if not result.ok:
             failed = next((n for n in result.nodes if n.status == "failed"), None)
             detail = f"[{failed.node}] {failed.error}" if failed else "błąd"
             raise RuntimeError(f"Przepływ {flow_id!r} nie powiódł się: {detail}")
         return result
+
+
+class TaskConfig(BaseModel):
+    """Wspólne pola kroków: ponawianie po błędzie (pokazywane na końcu formularza)."""
+
+    retries: int = Field(0, ge=0, le=20, title="Ponów po błędzie (razy)", json_schema_extra={"x-advanced": True})
+    retry_delay_s: float = Field(
+        60, ge=0, le=3600, title="Odstęp między próbami (s)", json_schema_extra={"x-advanced": True}
+    )
 
 
 class Task(Component):
@@ -153,14 +169,19 @@ def run(
     params: dict[str, Any] | None = None,
     flows_dir: Path | None = None,
     depth: int = 0,
+    state: Any = None,
 ):
     from .engine import FlowInvalid, NodeStats, RunResult
 
     problems = validate(flow, connections, params)
     if problems:
         raise FlowInvalid(problems)
-    variables: dict[str, Any] = {**flow.parameters, **(params or {})}
-    ctx = TaskContext(variables, RunContext(connections), connections, flows_dir, depth)
+    remembered = state.get_state(flow.id) if state is not None else {}
+    # Kolejność: domyślne parametry < zapamiętane wartości < parametry z wywołania.
+    variables: dict[str, Any] = {**flow.parameters, **remembered, **(params or {})}
+    ctx = TaskContext(variables, RunContext(connections), connections, flows_dir, depth, state=state)
+    log.info("Przepływ sterowania %s%s", flow.id,
+             f" (zapamiętane: {', '.join(f'{k}={v!r}' for k, v in remembered.items())})" if remembered else "")
     stats = {n.id: NodeStats(n.id, n.type) for n in flow.nodes}
     incoming: dict[str, list] = {n.id: [] for n in flow.nodes}
     for e in flow.edges:
@@ -171,31 +192,54 @@ def run(
         st = stats[node_id]
         t0 = time.perf_counter()
         try:
-            ready = True
+            reason = None
             for e in incoming[node_id]:
-                if stats[e.source.node].status not in OUTCOMES[e.source.port]:
-                    ready = False
+                src = stats[e.source.node].status
+                if src not in OUTCOMES[e.source.port]:
+                    reason = f"{e.source.node} zakończył się: {src}"
                     break
                 if e.condition and not expr.evaluate(e.condition, variables):
-                    ready = False
+                    reason = f"warunek ścieżki z {e.source.node} niespełniony: {e.condition}"
                     break
-            if not ready:
+            if reason:
                 st.status = "skipped"
+                st.message = reason
+                log.info("  – %s pominięty (%s)", node_id, reason)
                 continue
             cls = registry.get(node.type)
             task = cls(substitute(node.config, variables), ctx.run_context)
-            st.message = task.run(ctx)  # type: ignore[attr-defined]
+            retries = getattr(task.config, "retries", 0)
+            delay = getattr(task.config, "retry_delay_s", 0)
+            log.info("▶ %s (%s)", node_id, cls.title)
+            for attempt in range(retries + 1):
+                try:
+                    st.message = task.run(ctx)  # type: ignore[attr-defined]
+                    break
+                except Exception as e:  # noqa: BLE001
+                    if attempt == retries:
+                        raise
+                    log.warning("  próba %d/%d kroku %s nieudana: %s: %s; ponawiam za %g s",
+                                attempt + 1, retries + 1, node_id, type(e).__name__, e, delay)
+                    time.sleep(delay)
             st.status = "ok"
+            log.info("  ✓ %s%s", node_id, f": {st.message}" if st.message else "")
         except Exception as e:  # noqa: BLE001 - błąd kroku kieruje przebieg na ścieżkę „Błąd”
             st.status = "failed"
             st.error = f"{type(e).__name__}: {e}"
-            log.info("Krok %s.%s: %s", flow.id, node_id, st.error)
+            log.error("  ✗ %s: %s", node_id, st.error)
         finally:
             st.seconds = round(time.perf_counter() - t0, 4)
 
+    ok = all(s.status != "failed" for s in stats.values())
+    if ctx.persist:
+        if ok and state is not None:
+            state.set_state(flow.id, ctx.persist)
+            log.info("Zapamiętano: %s", ", ".join(f"{k}={v!r}" for k, v in ctx.persist.items()))
+        elif not ok:
+            log.warning("Przebieg nieudany: zapamiętane wartości bez zmian (%s)", ", ".join(ctx.persist))
     return RunResult(
         flow=flow.id,
-        ok=all(s.status != "failed" for s in stats.values()),
+        ok=ok,
         nodes=[stats[n.id] for n in flow.nodes],
         variables=variables,
     )

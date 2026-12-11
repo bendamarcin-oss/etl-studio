@@ -1,6 +1,7 @@
 """Przykład NBP: przepływ danych z /examples/nbp na odpowiedzi API podstawionej w teście i SQLite."""
 
 import json
+from datetime import date
 import shutil
 from pathlib import Path
 
@@ -70,3 +71,21 @@ def test_nbp_control_flow_is_valid(store):
     store.save("EXCH", {"kind": "sql", "dialect": "sqlite", "database": ":memory:"})
     flow = Flow.model_validate(json.loads((EXAMPLES / "nbp_kursy.json").read_text(encoding="utf-8")))
     assert engine.validate(flow, store) == []
+
+
+def test_nbp_daily_flow_is_valid(store):
+    store.save("EXCH", {"kind": "sql", "dialect": "sqlite", "database": ":memory:"})
+    for name in ("nbp_kursy_codziennie", "nbp_kursy_b_stg"):
+        flow = Flow.model_validate(json.loads((EXAMPLES / f"{name}.json").read_text(encoding="utf-8")))
+        assert engine.validate(flow, store) == [], name
+
+
+def test_nbp_daily_range_logic():
+    from etl_studio import expr
+
+    for ostatnia, expected_od in ((None, "2026-01-01"), ("2026-12-02", "2026-12-03")):
+        v = {"ostatnia": ostatnia, "data_start": "2026-01-01"}
+        v["data_od"] = expr.evaluate("add_days(ostatnia, 1) if ostatnia else data_start", v)
+        v["data_do"] = expr.evaluate("min(today(), add_days(data_od, 92))", v)
+        assert v["data_od"] == expected_od and v["data_do"] <= date.today().isoformat()
+        assert expr.evaluate("days_between(data_od, data_do)", v) <= 92

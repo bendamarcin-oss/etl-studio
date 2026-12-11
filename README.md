@@ -186,6 +186,25 @@ Uruchamiany przepływ dostaje wszystkie bieżące zmienne. Pętla ustawia `${ele
 `Exchange.Kursy_walut_agg`. Przepływ sterowania `nbp_kursy` najpierw tworzy schemat i tabele (jeśli ich
 nie ma), potem uruchamia przepływ danych `nbp_kursy_b`. Wymaga połączenia SQL o nazwie `EXCH`.
 
+## Ładowanie cykliczne
+
+- **Zapamiętane zmienne (stan, „watermark”).** Krok „Ustaw zmienną” z opcją „Zapamiętaj na następne przebiegi”
+  zapisuje wartość, ale tylko gdy cały przebieg się uda. Następny przebieg zaczyna z tą wartością
+  (kolejność: domyślny parametr < zapamiętana wartość < parametr z wywołania). Zapamiętane wartości widać
+  i można usunąć w panelu „Przepływ” edytora przepływu sterowania.
+- **Daty w wyrażeniach** (tekst RRRR-MM-DD): `today()`, `now()`, `add_days(d, n)`, `days_between(a, b)`,
+  `date(x)`, `coalesce(a, b)`. Np. `add_days(ostatnia, 1) if ostatnia else data_start`.
+- **Ponawianie:** każdy krok sterowania ma „Ponów po błędzie (razy)” i „Odstęp między próbami (s)”.
+- **REST: „404 = brak danych”**: pusty wynik zamiast błędu. Pusty wynik bez kolumn przechodzi przez kolejne
+  komponenty jako „brak danych” (cele niczego nie zapisują).
+- **Log przebiegu:** w Historii rozwiń przebieg i kliknij „Pokaż log”: kroki, zapytania HTTP, zapisane wiersze,
+  ponowienia, pominięcia z powodem. Historia starsza niż 90 dni jest usuwana (`ETL_RUNS_KEEP_DAYS`, 0 = nigdy).
+
+Przykład `examples/nbp/nbp_kursy_codziennie.json`: tworzy tabele, czyta datę ostatniego kursu z
+`Exchange.Kursy_walut_stg`, pobiera tylko nowsze tabele (`nbp_kursy_b_stg`, najwyżej 93 dni na raz, 404 = brak
+danych, 3 ponowienia co 5 min) i przelicza `Exchange.Kursy_walut_agg` za całą historię. Ustaw mu harmonogram
+np. „w dni robocze o 13:00” (tabela B wychodzi w środy).
+
 ## Powiadomienia e-mail
 
 1. W panelu „Połączenia” kliknij „+ SMTP” i podaj serwer poczty (np. Gmail: `smtp.gmail.com`,

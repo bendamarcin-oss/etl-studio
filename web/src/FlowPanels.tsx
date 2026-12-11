@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { api } from './api'
 import type { EtlEdge } from './convert'
 
 /** Wartość parametru wpisana jako tekst: liczby i true/false zamieniamy na typy JSON. */
@@ -13,13 +14,20 @@ interface ParamsProps {
   flowId: string
   /** Tylko dla nowego, niezapisanego przepływu: identyfikator to nazwa pliku. */
   onFlowIdChange?: (id: string) => void
+  /** Zmienia się po każdym przebiegu, żeby odświeżyć zapamiętane wartości. */
+  refreshKey?: unknown
   parameters: Record<string, unknown>
   onChange: (p: Record<string, unknown>) => void
   kind: 'data' | 'control'
 }
 
 /** Parametry przepływu (nazwa = wartość domyślna), używane w konfiguracji jako ${nazwa}. */
-export function ParametersPanel({ flowId, onFlowIdChange, parameters, onChange, kind }: ParamsProps) {
+export function ParametersPanel({ flowId, onFlowIdChange, refreshKey, parameters, onChange, kind }: ParamsProps) {
+  const [remembered, setRemembered] = useState<{ name: string; value: unknown; updated_at: string }[]>([])
+  useEffect(() => {
+    if (kind !== 'control' || onFlowIdChange) return setRemembered([])
+    api.flowState(flowId).then(setRemembered).catch(() => setRemembered([]))
+  }, [flowId, kind, onFlowIdChange, refreshKey])
   const [rows, setRows] = useState<[string, string][]>(() =>
     Object.entries(parameters).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]),
   )
@@ -69,6 +77,29 @@ export function ParametersPanel({ flowId, onFlowIdChange, parameters, onChange, 
         </div>
       ))}
       <button onClick={() => setRows([...rows, ['', '']])}>+ Parametr</button>
+      {kind === 'control' && remembered.length > 0 && (
+        <>
+          <h3>Zapamiętane wartości</h3>
+          <p className="muted">
+            Zapisane przez krok „Ustaw zmienną” z opcją „Zapamiętaj”. Mają pierwszeństwo przed wartościami domyślnymi.
+            Usuń, żeby następny przebieg zaczął od wartości domyślnej.
+          </p>
+          {remembered.map((r) => (
+            <div className="param-row" key={r.name}>
+              <code className="state-name">{r.name}</code>
+              <code className="state-value" title={`zapisano ${new Date(r.updated_at).toLocaleString('pl-PL')}`}>
+                {JSON.stringify(r.value)}
+              </code>
+              <button
+                title="Zapomnij"
+                onClick={() => api.deleteFlowState(flowId, r.name).then(() => setRemembered(remembered.filter((x) => x.name !== r.name)))}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </>
+      )}
       <p className="muted hint-top">Kliknij węzeł albo ścieżkę na kanwie, żeby zobaczyć ich właściwości.</p>
     </div>
   )

@@ -601,6 +601,7 @@ function Editor() {
           ) : (
             <ParametersPanel
               flowId={flowId}
+              refreshKey={run}
               onFlowIdChange={isNew ? setFlowId : undefined}
               kind={flowKind}
               parameters={parameters}

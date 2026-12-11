@@ -20,6 +20,23 @@ function duration(r: RunRecord): string {
   return s < 60 ? `${s.toFixed(0)} s` : `${(s / 60).toFixed(1)} min`
 }
 
+/** Szczegółowy log przebiegu (wczytywany na żądanie). */
+function RunLogView({ runId }: { runId: number }) {
+  const [log, setLog] = useState<string | null>(null)
+  const [show, setShow] = useState(false)
+  useEffect(() => {
+    if (show && log === null) api.getRun(runId).then((r) => setLog(r.log ?? '')).catch(() => setLog('(nie udało się wczytać)'))
+  }, [show, log, runId])
+  return (
+    <div className="run-log">
+      <button className="link" onClick={() => setShow(!show)}>
+        {show ? '▾ Ukryj log' : '▸ Pokaż log'}
+      </button>
+      {show && <pre>{log ?? 'Wczytuję…'}</pre>}
+    </div>
+  )
+}
+
 /** Harmonogram przepływu i historia przebiegów (odświeżana co 3 s). */
 export function RunsPanel({ flowId, refreshKey }: { flowId: string; refreshKey: number }) {
   const [runs, setRuns] = useState<RunRecord[]>([])
@@ -116,7 +133,7 @@ export function RunsPanel({ flowId, refreshKey }: { flowId: string; refreshKey: 
               <span className="muted">{duration(r)}</span>
             </div>
             {open === r.id && (
-              <div className="run-detail">
+              <div className="run-detail" onClick={(e) => e.stopPropagation()}>
                 {r.error && <pre className="problem">{r.error}</pre>}
                 <table>
                   <tbody>
@@ -130,6 +147,7 @@ export function RunsPanel({ flowId, refreshKey }: { flowId: string; refreshKey: 
                     ))}
                   </tbody>
                 </table>
+                {r.has_log && <RunLogView runId={r.id} />}
               </div>
             )}
           </li>

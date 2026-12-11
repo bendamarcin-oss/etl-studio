@@ -57,7 +57,8 @@ def create_app(
     db_url = database_url or os.environ.get("ETL_DATABASE_URL") or f"sqlite:///{(flows / '.etl' / 'etl.db').resolve()}"
     jobs = JobStore(db_url)
     notifier = Notifier(flows / ".etl" / "notifications.json", store)
-    runner = Runner(jobs, flows, store, on_finished=notifier.run_finished)
+    keep_days = int(os.environ.get("ETL_RUNS_KEEP_DAYS", "90") or 0) or None
+    runner = Runner(jobs, flows, store, on_finished=notifier.run_finished, keep_days=keep_days)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -118,6 +119,14 @@ def create_app(
     @app.get("/api/runs")
     def list_runs(flow_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         return jobs.list_runs(flow_id, min(max(limit, 1), 500))
+
+    @app.get("/api/flows/{flow_id}/state")
+    def get_state(flow_id: str) -> list[dict[str, Any]]:
+        return jobs.list_state(flow_id)
+
+    @app.delete("/api/flows/{flow_id}/state/{name}")
+    def delete_state(flow_id: str, name: str) -> dict[str, int]:
+        return {"deleted": jobs.delete_state(flow_id, name)}
 
     @app.get("/api/runs/{run_id}")
     def get_run(run_id: int) -> dict[str, Any]:
@@ -256,7 +265,7 @@ def create_app(
     @app.post("/api/run")
     def run(flow: Flow) -> dict[str, Any]:
         try:
-            result = engine.run(flow, keep_outputs=True, connections=store, flows_dir=flows)
+            result = engine.run(flow, keep_outputs=True, connections=store, flows_dir=flows, state=jobs)
         except engine.FlowInvalid as e:
             return {
                 "ok": False,
