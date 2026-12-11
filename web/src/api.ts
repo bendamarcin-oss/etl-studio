@@ -109,6 +109,8 @@ export interface RunRecord {
   finished_at: string | null
   error: string | null
   nodes: NodeStats[]
+  has_log?: boolean
+  log?: string | null
 }
 
 export interface Schedule {
@@ -150,6 +152,11 @@ export const api = {
   saveNotifications: (s: NotificationSettings) => call<NotificationSettings>('PUT', '/api/notifications', s),
   testNotifications: (s: NotificationSettings) =>
     call<{ ok: boolean; message: string }>('POST', '/api/notifications/test', s),
+  getRun: (id: number) => call<RunRecord>('GET', `/api/runs/${id}`),
+  flowState: (flowId: string) =>
+    call<{ name: string; value: unknown; updated_at: string }[]>('GET', `/api/flows/${encodeURIComponent(flowId)}/state`),
+  deleteFlowState: (flowId: string, name: string) =>
+    call<{ deleted: number }>('DELETE', `/api/flows/${encodeURIComponent(flowId)}/state/${encodeURIComponent(name)}`),
   overview: () => call<FlowOverview[]>('GET', '/api/overview'),
   components: () => call<ComponentInfo[]>('GET', '/api/components'),
   listFlows: () => call<FlowSummary[]>('GET', '/api/flows'),

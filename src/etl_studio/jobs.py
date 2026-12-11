@@ -42,6 +42,15 @@ runs = sa.Table(
     sa.Column("finished_at", sa.DateTime),
     sa.Column("error", sa.Text),
     sa.Column("nodes", sa.Text),  # JSON: statystyki węzłów
+    sa.Column("log", sa.Text),  # szczegółowy log przebiegu
+)
+flow_state = sa.Table(
+    "flow_state",
+    metadata,
+    sa.Column("flow_id", sa.String(64), primary_key=True),
+    sa.Column("name", sa.String(100), primary_key=True),
+    sa.Column("value", sa.Text),  # JSON
+    sa.Column("updated_at", sa.DateTime, nullable=False),
 )
 schedules = sa.Table(
     "schedules",
@@ -94,6 +103,14 @@ class JobStore:
                 dbapi_conn.execute("PRAGMA journal_mode=WAL")
 
         metadata.create_all(self.engine)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Dodaje kolumny z nowszych wersji do istniejącej bazy."""
+        cols = {c["name"] for c in sa.inspect(self.engine).get_columns("runs")}
+        if "log" not in cols:
+            with self.engine.begin() as c:
+                c.execute(sa.text("ALTER TABLE runs ADD COLUMN log TEXT"))
 
     # --- przebiegi -------------------------------------------------------
     def enqueue(self, flow_id: str, trigger: str = "manual") -> int:
@@ -117,7 +134,14 @@ class JobStore:
                 return None
         return self.get_run(row.id)
 
-    def finish(self, run_id: int, ok: bool, nodes: list[dict[str, Any]] | None = None, error: str | None = None) -> None:
+    def finish(
+        self,
+        run_id: int,
+        ok: bool,
+        nodes: list[dict[str, Any]] | None = None,
+        error: str | None = None,
+        log_text: str | None = None,
+    ) -> None:
         with self.engine.begin() as c:
             c.execute(
                 runs.update()
@@ -127,6 +151,7 @@ class JobStore:
                     finished_at=utcnow(),
                     error=error,
                     nodes=json.dumps(nodes or [], ensure_ascii=False),
+                    log=log_text,
                 )
             )
 
@@ -154,11 +179,53 @@ class JobStore:
         return self._run_dict(row) if row else None
 
     def list_runs(self, flow_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
-        q = sa.select(runs).order_by(runs.c.id.desc()).limit(limit)
+        """Lista bez logów (log: GET jednego przebiegu)."""
+        cols = [c for c in runs.c if c.name != "log"]
+        q = sa.select(*cols, (runs.c.log.isnot(None)).label("has_log")).order_by(runs.c.id.desc()).limit(limit)
         if flow_id:
             q = q.where(runs.c.flow_id == flow_id)
         with self.engine.connect() as c:
-            return [self._run_dict(r) for r in c.execute(q)]
+            out = []
+            for r in c.execute(q):
+                d = self._run_dict(r)
+                d["has_log"] = bool(d["has_log"])
+                out.append(d)
+            return out
+
+    def cleanup(self, keep_days: int, now: datetime | None = None) -> int:
+        """Usuwa zakończone przebiegi starsze niż ``keep_days`` dni."""
+        from datetime import timedelta
+
+        cutoff = (now or utcnow()) - timedelta(days=keep_days)
+        with self.engine.begin() as c:
+            return c.execute(
+                runs.delete().where(runs.c.status.in_(["ok", "failed"]), runs.c.created_at < cutoff)
+            ).rowcount
+
+    # --- zapamiętane zmienne (stan przepływu) ---------------------------
+    def get_state(self, flow_id: str) -> dict[str, Any]:
+        with self.engine.connect() as c:
+            rows = c.execute(sa.select(flow_state).where(flow_state.c.flow_id == flow_id)).all()
+        return {r.name: json.loads(r.value) for r in rows}
+
+    def list_state(self, flow_id: str) -> list[dict[str, Any]]:
+        with self.engine.connect() as c:
+            rows = c.execute(sa.select(flow_state).where(flow_state.c.flow_id == flow_id).order_by(flow_state.c.name)).all()
+        return [{"name": r.name, "value": json.loads(r.value), "updated_at": iso(r.updated_at)} for r in rows]
+
+    def set_state(self, flow_id: str, values: dict[str, Any]) -> None:
+        with self.engine.begin() as c:
+            for name, value in values.items():
+                c.execute(flow_state.delete().where(flow_state.c.flow_id == flow_id, flow_state.c.name == name))
+                c.execute(flow_state.insert().values(
+                    flow_id=flow_id, name=name, value=json.dumps(value, ensure_ascii=False, default=str), updated_at=utcnow()))
+
+    def delete_state(self, flow_id: str, name: str | None = None) -> int:
+        q = flow_state.delete().where(flow_state.c.flow_id == flow_id)
+        if name is not None:
+            q = q.where(flow_state.c.name == name)
+        with self.engine.begin() as c:
+            return c.execute(q).rowcount
 
     # --- harmonogramy ----------------------------------------------------
     @staticmethod
@@ -218,6 +285,42 @@ class JobStore:
         return created
 
 
+class RunLog(logging.Handler):
+    """Zbiera logi ``etl_studio.*`` z bieżącego wątku w czasie przebiegu (do historii)."""
+
+    MAX_LINES = 3000
+
+    def __init__(self) -> None:
+        super().__init__(logging.INFO)
+        self.lines: list[str] = []
+        self._thread = threading.get_ident()
+        self.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(message)s", "%H:%M:%S"))
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.thread != self._thread:
+            return
+        if len(self.lines) < self.MAX_LINES:
+            self.lines.append(self.format(record))
+        elif len(self.lines) == self.MAX_LINES:
+            self.lines.append("… (log skrócony)")
+
+    def __enter__(self) -> "RunLog":
+        logger = logging.getLogger("etl_studio")
+        self._prev_level = logger.level
+        if logger.getEffectiveLevel() > logging.INFO:
+            logger.setLevel(logging.INFO)
+        logger.addHandler(self)
+        return self
+
+    def __exit__(self, *exc) -> None:
+        logger = logging.getLogger("etl_studio")
+        logger.removeHandler(self)
+        logger.setLevel(self._prev_level)
+
+    def text(self) -> str:
+        return "\n".join(self.lines)
+
+
 class Runner:
     """Wykonuje zadania z kolejki (worker) i pilnuje harmonogramów (scheduler)."""
 
@@ -228,9 +331,12 @@ class Runner:
         connections: ConnectionStore,
         poll_s: float = 2.0,
         on_finished: Callable[[dict[str, Any]], Any] | None = None,
+        keep_days: int | None = None,
     ):
         self.jobs, self.flows_dir, self.connections, self.poll_s = jobs, Path(flows_dir), connections, poll_s
         self.on_finished = on_finished
+        self.keep_days = keep_days
+        self._last_cleanup = 0.0
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
 
@@ -240,23 +346,27 @@ class Runner:
         if job is None:
             return None
         run_id = job["id"]
-        try:
-            flow = Flow.load(self.flows_dir / f"{job['flow_id']}.json")
-            result = engine.run(flow, connections=self.connections, flows_dir=self.flows_dir)
-            failed = next((n for n in result.nodes if n.status == "failed"), None)
-            self.jobs.finish(
-                run_id,
-                result.ok,
-                [asdict(n) for n in result.nodes],
-                f"[{failed.node}] {failed.error}" if failed else None,
-            )
-        except engine.FlowInvalid as e:
-            self.jobs.finish(run_id, False, error="Przepływ niepoprawny:\n" + "\n".join(str(p) for p in e.problems))
-        except FileNotFoundError:
-            self.jobs.finish(run_id, False, error=f"Nie ma zapisanego przepływu {job['flow_id']!r}")
-        except Exception as e:  # noqa: BLE001
-            log.exception("Przebieg %s zakończony wyjątkiem", run_id)
-            self.jobs.finish(run_id, False, error=f"{type(e).__name__}: {e}")
+        capture = RunLog()
+        with capture:
+            log.info("Przebieg #%s: %s (%s)", run_id, job["flow_id"], "harmonogram" if job["trigger"] == "schedule" else "ręcznie")
+            try:
+                flow = Flow.load(self.flows_dir / f"{job['flow_id']}.json")
+                result = engine.run(flow, connections=self.connections, flows_dir=self.flows_dir, state=self.jobs)
+                failed = next((n for n in result.nodes if n.status == "failed"), None)
+                outcome: tuple = (
+                    result.ok,
+                    [asdict(n) for n in result.nodes],
+                    f"[{failed.node}] {failed.error}" if failed else None,
+                )
+            except engine.FlowInvalid as e:
+                outcome = (False, None, "Przepływ niepoprawny:\n" + "\n".join(str(p) for p in e.problems))
+            except FileNotFoundError:
+                outcome = (False, None, f"Nie ma zapisanego przepływu {job['flow_id']!r}")
+            except Exception as e:  # noqa: BLE001
+                log.exception("Przebieg %s zakończony wyjątkiem", run_id)
+                outcome = (False, None, f"{type(e).__name__}: {e}")
+            log.info("Koniec przebiegu #%s: %s", run_id, "OK" if outcome[0] else "BŁĄD")
+        self.jobs.finish(run_id, outcome[0], outcome[1], outcome[2], capture.text())
         if self.on_finished is not None:
             finished = self.jobs.get_run(run_id)
             if finished is not None:
@@ -273,9 +383,16 @@ class Runner:
                 self._stop.wait(self.poll_s)
 
     def _scheduler_loop(self) -> None:
+        import time
+
         while not self._stop.is_set():
             try:
                 self.jobs.enqueue_due()
+                if self.keep_days and time.monotonic() - self._last_cleanup > 3600:
+                    self._last_cleanup = time.monotonic()
+                    removed = self.jobs.cleanup(self.keep_days)
+                    if removed:
+                        log.info("Usunięto %d przebiegów starszych niż %d dni", removed, self.keep_days)
             except Exception:  # noqa: BLE001
                 log.exception("Błąd harmonogramu")
             self._stop.wait(15)

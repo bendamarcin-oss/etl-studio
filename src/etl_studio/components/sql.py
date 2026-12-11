@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from typing import Literal
 
 import polars as pl
@@ -108,6 +110,8 @@ class SqlTarget(Component):
                 rows = df.to_dicts()
                 for i in range(0, len(rows), CHUNK):
                     conn.execute(table.insert(), rows[i : i + CHUNK])
+                logging.getLogger("etl_studio.components").info(
+                    "    zapis do %s%s: %d wierszy (%s)", f"{c.db_schema}." if c.db_schema else "", c.table, len(rows), c.mode)
         finally:
             engine.dispose()
         return {}

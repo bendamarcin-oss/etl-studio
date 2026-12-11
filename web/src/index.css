@@ -216,3 +216,7 @@ button.link.flow-name:hover { text-decoration: underline; }
 .toast button { border: none; background: none; color: inherit; cursor: pointer; font-size: 16px; line-height: 1; padding: 0 2px; }
 .params-panel label.field { display: block; font-size: 12px; color: #57606a; margin-bottom: 8px; }
 .params-panel label.field input { display: block; width: 100%; margin-top: 2px; }
+.run-log { margin-top: 6px; }
+.run-log button.link { border: none; background: none; padding: 0; color: #0969da; cursor: pointer; font-size: 12px; }
+.run-log pre { max-height: 320px; overflow: auto; background: #0d1117; color: #e6edf3; padding: 8px; border-radius: 6px; font-size: 11px; white-space: pre-wrap; }
+.state-name, .state-value { flex: 1; padding: 4px 6px; background: #f6f8fa; border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

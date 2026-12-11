@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass, field
 from graphlib import CycleError, TopologicalSorter
@@ -16,6 +17,8 @@ from .component import Category, Component
 from .connections import ConnectionStore, RunContext
 from .model import Flow
 from .params import names_in, substitute
+
+log = logging.getLogger("etl_studio.engine")
 
 
 @dataclass
@@ -71,6 +74,7 @@ def validate(
 
         return control.validate(flow, connections, params)
     variables = flow_variables(flow, params)
+    log.info("Przepływ danych %s%s", flow.id, f" (parametry: {_fmt_params(flow, variables)})" if flow.parameters else "")
     problems: list[Problem] = []
     ids = [n.id for n in flow.nodes]
     for dup in {i for i in ids if ids.count(i) > 1}:
@@ -129,6 +133,10 @@ def validate(
     return problems
 
 
+def _fmt_params(flow: Flow, variables: dict[str, Any]) -> str:
+    return ", ".join(f"{k}={variables.get(k)!r}" for k in flow.parameters)
+
+
 def _order(flow: Flow) -> list[str]:
     ts: TopologicalSorter[str] = TopologicalSorter({n.id: set() for n in flow.nodes})
     for edge in flow.edges:
@@ -144,6 +152,7 @@ def run(
     params: dict[str, Any] | None = None,
     flows_dir: Path | None = None,
     depth: int = 0,
+    state: Any = None,
 ) -> RunResult:
     """Uruchamia przepływ. Wynik każdego portu jest materializowany (etap 0),
     co daje liczbę wierszy na każdym połączeniu, jak w SSIS.
@@ -153,7 +162,7 @@ def run(
     if flow.kind == "control":
         from . import control
 
-        return control.run(flow, connections=connections, params=params, flows_dir=flows_dir, depth=depth)
+        return control.run(flow, connections=connections, params=params, flows_dir=flows_dir, depth=depth, state=state)
     problems = validate(flow, connections, params)
     if problems:
         raise FlowInvalid(problems)
@@ -175,18 +184,31 @@ def run(
         t0 = time.perf_counter()
         try:
             component = cls(substitute(node.config, variables), context)
-            inputs = {p: results[incoming[(node_id, p)]].lazy() for p in cls.inputs if (node_id, p) in incoming}
-            outputs = component.execute(inputs)
-            for port, lf in outputs.items():
-                df = lf.collect()
-                results[f"{node_id}.{port}"] = df
-                st.rows_out[port] = df.height
+            frames = {p: results[incoming[(node_id, p)]] for p in cls.inputs if (node_id, p) in incoming}
+            if frames and all(df.width == 0 for df in frames.values()):
+                # Źródło nie zwróciło nic (nawet kolumn, np. API „brak danych”): dalej płynie pusty wynik.
+                for port in cls.outputs:
+                    results[f"{node_id}.{port}"] = pl.DataFrame()
+                    st.rows_out[port] = 0
+                st.message = "brak danych"
+            else:
+                outputs = component.execute({p: df.lazy() for p, df in frames.items()})
+                for port, lf in outputs.items():
+                    df = lf.collect()
+                    results[f"{node_id}.{port}"] = df
+                    st.rows_out[port] = df.height
             st.status = "ok"
         except Exception as e:  # noqa: BLE001 - błąd komponentu kończy przebieg
             st.status = "failed"
             st.error = f"{type(e).__name__}: {e}"
             failed = True
         st.seconds = round(time.perf_counter() - t0, 4)
+        if st.status == "ok":
+            rows = ", ".join(f"{p}={n}" for p, n in st.rows_out.items()) or "-"
+            log.info("  ✓ %s (%s): wiersze %s, %.2f s%s", node_id, node.type, rows, st.seconds,
+                     f" — {st.message}" if st.message else "")
+        else:
+            log.error("  ✗ %s (%s): %s", node_id, node.type, st.error)
 
     written = 0
     for node in flow.nodes:

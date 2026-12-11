@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import time
 from typing import Any, Literal
 
@@ -12,6 +14,9 @@ from pydantic import BaseModel, Field
 from ..component import Category, Component, connection_field
 from ..registry import register
 
+
+
+log = logging.getLogger("etl_studio.components")
 
 @register
 class InlineSource(Component):
@@ -110,6 +115,10 @@ class RestSource(Component):
         pagination: Pagination = Field(default_factory=Pagination)
         timeout_s: float = 30.0
         retries: int = Field(3, ge=0)
+        empty_on_404: bool = Field(
+            False, title="404 = brak danych",
+            description="Odpowiedź 404 (np. NBP: brak tabeli w zakresie dat) daje pusty wynik zamiast błędu",
+        )
 
     # Podmieniane w testach.
     client_factory = staticmethod(lambda timeout: httpx.Client(timeout=timeout))
@@ -123,6 +132,10 @@ class RestSource(Component):
         delay = 1.0
         for attempt in range(c.retries + 1):
             resp = client.request(c.method, url, headers=headers, params=params, json=c.body, auth=auth)
+            log.info("    %s %s → %s", c.method, resp.url, resp.status_code)
+            if resp.status_code == 404 and c.empty_on_404:
+                log.info("    404 traktowane jako brak danych")
+                return None
             retryable = resp.status_code == 429 or resp.status_code >= 500
             if not retryable or attempt == c.retries:
                 resp.raise_for_status()

@@ -1,0 +1,117 @@
+{
+  "id": "nbp_kursy_b_stg",
+  "name": "NBP: kursy tabeli B do staging (przyrost)",
+  "kind": "data",
+  "parameters": {
+    "data_od": "2026-11-01",
+    "data_do": "2026-12-09"
+  },
+  "nodes": [
+    {
+      "id": "nbp_api",
+      "type": "source.rest",
+      "position": {
+        "x": 40,
+        "y": 160
+      },
+      "config": {
+        "url": "https://api.nbp.pl/api/exchangerates/tables/B/${data_od}/${data_do}/",
+        "params": {
+          "format": "json"
+        },
+        "headers": {
+          "Accept": "application/json"
+        },
+        "empty_on_404": true
+      }
+    },
+    {
+      "id": "rozwin_kursy",
+      "type": "transform.explode",
+      "position": {
+        "x": 280,
+        "y": 160
+      },
+      "config": {
+        "column": "rates"
+      }
+    },
+    {
+      "id": "kolumny",
+      "type": "transform.select",
+      "position": {
+        "x": 520,
+        "y": 160
+      },
+      "config": {
+        "columns": [
+          "no",
+          "effectiveDate",
+          "currency",
+          "code",
+          "mid"
+        ],
+        "rename": {
+          "no": "numer_tabeli",
+          "effectiveDate": "data_kursu",
+          "currency": "waluta",
+          "code": "kod_waluty",
+          "mid": "kurs_sredni"
+        }
+      }
+    },
+    {
+      "id": "typy",
+      "type": "transform.cast",
+      "position": {
+        "x": 760,
+        "y": 160
+      },
+      "config": {
+        "columns": [
+          {
+            "column": "data_kursu",
+            "to": "data"
+          }
+        ]
+      }
+    },
+    {
+      "id": "kursy_stg",
+      "type": "target.sql",
+      "position": {
+        "x": 1010,
+        "y": 60
+      },
+      "config": {
+        "connection": "EXCH",
+        "db_schema": "Exchange",
+        "table": "Kursy_walut_stg",
+        "mode": "upsert",
+        "key": [
+          "kod_waluty",
+          "data_kursu"
+        ],
+        "create_table": false
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "nbp_api.out",
+      "to": "rozwin_kursy.in"
+    },
+    {
+      "from": "rozwin_kursy.out",
+      "to": "kolumny.in"
+    },
+    {
+      "from": "kolumny.out",
+      "to": "typy.in"
+    },
+    {
+      "from": "typy.out",
+      "to": "kursy_stg.in"
+    }
+  ]
+}

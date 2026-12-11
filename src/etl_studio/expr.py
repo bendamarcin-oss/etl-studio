@@ -2,7 +2,8 @@
 
 Dozwolone: liczby, teksty, True/False/None, nazwy zmiennych, + - * / // %, porównania,
 and/or/not, in, indeksy (lista[0], wiersz['kolumna']) i funkcje len, int, float, str, abs,
-round, min, max, lower, upper. Nic poza tym (brak atrybutów, importów, lambd).
+round, min, max, lower, upper oraz daty (tekst RRRR-MM-DD): today(), now(), add_days(d, n),
+days_between(a, b), date(x), coalesce(a, b, ...). Nic poza tym (brak atrybutów, importów, lambd).
 """
 
 from __future__ import annotations
@@ -11,7 +12,46 @@ import ast
 import operator
 from typing import Any
 
+def _date(value: Any) -> "date":
+    from datetime import date, datetime
+
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value)[:10])
+
+
+def _today() -> str:
+    from datetime import date
+
+    return date.today().isoformat()
+
+
+def _now() -> str:
+    from datetime import datetime
+
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def _add_days(value: Any, days: Any) -> str:
+    from datetime import timedelta
+
+    return (_date(value) + timedelta(days=int(days))).isoformat()
+
+
+def _days_between(a: Any, b: Any) -> int:
+    return (_date(b) - _date(a)).days
+
+
+def _coalesce(*values: Any) -> Any:
+    return next((v for v in values if v is not None and v != ""), None)
+
+
 FUNCTIONS = {
+    "today": _today, "now": _now, "add_days": _add_days, "days_between": _days_between,
+    "date": lambda v: _date(v).isoformat(), "coalesce": _coalesce,
+
     "len": len, "int": int, "float": float, "str": str, "abs": abs, "round": round,
     "min": min, "max": max, "lower": lambda s: str(s).lower(), "upper": lambda s: str(s).upper(),
 }

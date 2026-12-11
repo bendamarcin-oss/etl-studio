@@ -36,6 +36,11 @@ export function prepareForm(
     if (name === 'kind') uiSchema[name] = { 'ui:widget': 'hidden' }
     newProps[name] = p
   }
+  // Pola „zaawansowane” (np. ponawianie) na końcu formularza.
+  const advanced = Object.entries(props)
+    .filter(([, p]) => p['x-advanced'])
+    .map(([n]) => n)
+  if (advanced.length) uiSchema['ui:order'] = ['*', ...advanced]
   // Zagnieżdżone modele ($defs): też upraszczamy pola opcjonalne.
   const defs = schema.$defs as Record<string, Prop> | undefined
   const newDefs = defs
