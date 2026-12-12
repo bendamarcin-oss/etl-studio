@@ -86,3 +86,28 @@ def test_overview(client):
     assert ov["a"]["schedule"]["description"] == "codziennie o 7:00" and ov["a"]["schedule"]["enabled"]
     assert ov["a"]["last_run"]["status"] in ("queued", "running", "ok") and ov["a"]["nodes"] == 1
     assert ov["b"]["kind"] == "control" and ov["b"]["schedule"] is None and ov["b"]["last_run"] is None
+
+
+def test_dry_run_skips_targets_and_profiles_columns(client, tmp_path):
+    out = tmp_path / "wynik.csv"
+    flow = {
+        **FLOW,
+        "nodes": [
+            {"id": "src", "type": "source.inline",
+             "config": {"rows": [{"a": 1, "b": "x"}, {"a": 2, "b": None}, {"a": 3, "b": "x"}]},
+             "position": {"x": 0, "y": 0}},
+            {"id": "csv", "type": "target.csv", "config": {"path": str(out)}, "position": {"x": 200, "y": 0}},
+        ],
+        "edges": [{"from": "src.out", "to": "csv.in"}],
+    }
+    res = client.post("/api/run", params={"dry_run": True}, json=flow).json()
+    assert res["ok"]
+    assert not out.exists()
+    csv = next(n for n in res["nodes"] if n["node"] == "csv")
+    assert csv["message"] == "podgląd: bez zapisu"
+    prof = {p["name"]: p for p in res["previews"]["src.out"]["profile"]}
+    assert prof["a"] == {"name": "a", "nulls": 0, "distinct": 3, "min": "1", "max": "3"}
+    assert prof["b"]["nulls"] == 1 and prof["b"]["distinct"] == 1 and prof["b"]["max"] == "x"
+    # Zwykły przebieg zapisuje.
+    assert client.post("/api/run", json=flow).json()["ok"]
+    assert out.exists()

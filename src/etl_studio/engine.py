@@ -153,12 +153,16 @@ def run(
     flows_dir: Path | None = None,
     depth: int = 0,
     state: Any = None,
+    dry_run: bool = False,
 ) -> RunResult:
     """Uruchamia przepływ. Wynik każdego portu jest materializowany (etap 0),
     co daje liczbę wierszy na każdym połączeniu, jak w SSIS.
 
     ``params`` nadpisują parametry przepływu; ``flows_dir`` jest potrzebny przepływom
-    sterowania, które uruchamiają inne zapisane przepływy."""
+    sterowania, które uruchamiają inne zapisane przepływy.
+
+    ``dry_run`` (podgląd w edytorze, tylko przepływ danych) liczy wszystko, ale pomija
+    komponenty typu „cel”, więc nic nie jest zapisywane."""
     if flow.kind == "control":
         from . import control
 
@@ -185,7 +189,12 @@ def run(
         try:
             component = cls(substitute(node.config, variables), context)
             frames = {p: results[incoming[(node_id, p)]] for p in cls.inputs if (node_id, p) in incoming}
-            if frames and all(df.width == 0 for df in frames.values()):
+            if dry_run and cls.category == Category.TARGET:
+                for port in cls.outputs:
+                    results[f"{node_id}.{port}"] = pl.DataFrame()
+                    st.rows_out[port] = 0
+                st.message = "podgląd: bez zapisu"
+            elif frames and all(df.width == 0 for df in frames.values()):
                 # Źródło nie zwróciło nic (nawet kolumn, np. API „brak danych”): dalej płynie pusty wynik.
                 for port in cls.outputs:
                     results[f"{node_id}.{port}"] = pl.DataFrame()
@@ -214,7 +223,7 @@ def run(
     for node in flow.nodes:
         if registry.get(node.type).category == Category.TARGET:
             for (dst, _port), src in incoming.items():
-                if dst == node.id and src in results and stats[node.id].status == "ok":
+                if dst == node.id and src in results and stats[node.id].status == "ok" and not dry_run:
                     written += results[src].height
     return RunResult(
         flow=flow.id,

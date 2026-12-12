@@ -67,10 +67,19 @@ export interface NodeStats {
   message?: string | null
 }
 
+export interface ColumnProfile {
+  name: string
+  nulls: number
+  distinct: number | null
+  min: string | null
+  max: string | null
+}
+
 export interface Preview {
   columns: { name: string; type: string }[]
   rows: Record<string, unknown>[]
   total: number
+  profile?: ColumnProfile[]
 }
 
 export interface RunResponse {
@@ -163,5 +172,5 @@ export const api = {
   getFlow: (id: string) => call<Flow>('GET', `/api/flows/${encodeURIComponent(id)}`),
   saveFlow: (flow: Flow) => call<Flow>('PUT', `/api/flows/${encodeURIComponent(flow.id)}`, flow),
   validate: (flow: Flow) => call<{ problems: Problem[] }>('POST', '/api/validate', flow),
-  run: (flow: Flow) => call<RunResponse>('POST', '/api/run', flow),
+  run: (flow: Flow, dryRun = false) => call<RunResponse>('POST', `/api/run${dryRun ? '?dry_run=true' : ''}`, flow),
 }
