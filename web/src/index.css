@@ -84,6 +84,19 @@ input.narrow { width: 140px; }
 .preview th, .preview td { border-bottom: 1px solid #eaeef2; padding: 4px 10px; text-align: left; }
 .preview th { position: sticky; top: 0; background: #f6f8fa; }
 .preview th small { display: block; font-weight: 400; color: #57606a; }
+.preview-resize { height: 6px; margin-top: -3px; cursor: ns-resize; flex: none; }
+.preview-resize:hover { background: #d0d7de; }
+.preview-tabs { display: flex; gap: 0; }
+.preview-tabs button { border-radius: 0; }
+.preview-tabs button:first-child { border-radius: 6px 0 0 6px; }
+.preview-tabs button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+.preview-tabs button.active { background: #eaeef2; font-weight: 600; }
+.preview-filter { width: 200px; }
+.preview th.sortable { cursor: pointer; user-select: none; }
+.preview th.sortable:hover { background: #eaeef2; }
+.preview td.null { color: #8c959f; font-style: italic; }
+.preview td.warn { color: #9a6700; }
+.preview table.profile caption { caption-side: bottom; text-align: left; padding: 6px 10px; color: #57606a; font-size: 12px; }
 
 /* Formularz RJSF */
 .properties .form-group { margin-bottom: 10px; }

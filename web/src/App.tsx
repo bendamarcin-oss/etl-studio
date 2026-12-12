@@ -294,17 +294,21 @@ function Editor() {
       setMessage(p.length ? `Znaleziono problemy: ${p.length}. Szczegóły w panelu po prawej.` : 'Przepływ jest poprawny.')
     })
 
-  const execute = () =>
+  const execute = (dryRun = false) =>
     withBusy(async () => {
-      const res = await api.run(currentFlow())
+      const res = await api.run(currentFlow(), dryRun && flowKind === 'data')
       setProblems(res.problems)
       setRun(res.problems.length ? null : res)
+      // Otwarty podgląd zostaje, jeśli to połączenie nadal ma dane.
+      setPreviewRef((ref) => (ref && res.previews[ref] ? ref : null))
       const failed = res.nodes.find((n) => n.status === 'failed')
       setMessage(
         res.problems.length
           ? `Nie uruchomiono: ${res.problems[0].node ? `[${res.problems[0].node}] ` : ''}${res.problems[0].message}${res.problems.length > 1 ? ` (i ${res.problems.length - 1} więcej, lista po prawej)` : ''}`
           : res.ok
-            ? (flowKind === 'control' ? 'Przebieg zakończony.' : 'Przebieg zakończony. Kliknij połączenie, żeby zobaczyć dane.')
+            ? flowKind === 'control'
+              ? 'Przebieg zakończony.'
+              : `${dryRun ? 'Podgląd gotowy, nic nie zapisano.' : 'Przebieg zakończony.'} Kliknij połączenie, żeby zobaczyć dane.`
             : `Przebieg przerwany w „${failed?.node}”: ${failed?.error}`,
       )
     })
@@ -387,7 +391,21 @@ function Editor() {
                 <button onClick={validate} disabled={busy} title="Sprawdź poprawność bez uruchamiania">
                   Sprawdź
                 </button>
-                <button onClick={execute} disabled={busy || nodes.length === 0} className="primary" title="Uruchom teraz w edytorze (podgląd danych)">
+                {flowKind === 'data' && (
+                  <button
+                    onClick={() => execute(true)}
+                    disabled={busy || nodes.length === 0}
+                    title="Policz przepływ i pokaż dane na połączeniach, bez zapisu do celów"
+                  >
+                    👁 Podgląd
+                  </button>
+                )}
+                <button
+                  onClick={() => execute()}
+                  disabled={busy || nodes.length === 0}
+                  className="primary"
+                  title={flowKind === 'data' ? 'Uruchom teraz w edytorze, z zapisem do celów' : 'Uruchom teraz w edytorze'}
+                >
                   {busy ? 'Pracuję…' : '▶ Uruchom'}
                 </button>
                 <button onClick={runInBackground} disabled={busy || nodes.length === 0} title="Zapisuje przepływ i uruchamia go w tle (z historią i powiadomieniami)">
