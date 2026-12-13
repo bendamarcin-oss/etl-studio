@@ -77,7 +77,7 @@ uv run pytest
 | GET / PUT / DELETE | `/api/connections[/{name}]` | połączenia (sekrety maskowane) |
 | POST | `/api/connections/{name}/test` | test połączenia |
 | POST | `/api/validate` | walidacja przepływu bez uruchamiania |
-| POST | `/api/run` | uruchomienie od razu, statystyki węzłów i podgląd danych na portach |
+| POST | `/api/run` | uruchomienie od razu, statystyki węzłów, podgląd danych (do 1000 wierszy) i profil kolumn na portach; `?dry_run=true` pomija zapis do celów |
 | POST | `/api/flows/{id}/runs` | dodanie zapisanego przepływu do kolejki |
 | GET | `/api/runs?flow_id=` , `/api/runs/{id}` | historia przebiegów |
 | GET / PUT / DELETE | `/api/flows/{id}/schedule` | harmonogram (`cron`, `timezone`, `enabled`) |
@@ -185,6 +185,15 @@ Uruchamiany przepływ dostaje wszystkie bieżące zmienne. Pętla ustawia `${ele
 `Exchange.Kursy_walut_stg` (upsert po walucie i dacie) i agregaty MIN/MAX/AVG po kodzie waluty do
 `Exchange.Kursy_walut_agg`. Przepływ sterowania `nbp_kursy` najpierw tworzy schemat i tabele (jeśli ich
 nie ma), potem uruchamia przepływ danych `nbp_kursy_b`. Wymaga połączenia SQL o nazwie `EXCH`.
+
+## Podgląd danych w edytorze
+
+- **„👁 Podgląd”** liczy przepływ danych, ale pomija komponenty „cel” (nic nie trafia do SQL ani plików).
+  „▶ Uruchom” robi to samo z zapisem.
+- Kliknij połączenie, żeby zobaczyć dane (pierwsze 1000 wierszy): wyszukiwanie, sortowanie po kliknięciu
+  nagłówka, pobranie widocznych wierszy jako CSV (średnik, UTF-8, otwiera się w Excelu).
+- Zakładka **„Profil kolumn”** liczona na wszystkich wierszach: puste (NULL), liczba różnych wartości, min, max.
+- Wysokość panelu zmienisz, przeciągając jego górną krawędź.
 
 ## Ładowanie cykliczne
 

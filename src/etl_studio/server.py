@@ -11,6 +11,8 @@ import json
 import logging
 import os
 import re
+
+import polars as pl
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +29,7 @@ from .notify import NotificationSettings, Notifier
 from .connections import ConnectionStore, connection_schemas
 from .model import Flow
 
-PREVIEW_ROWS = 100
+PREVIEW_ROWS = 1000
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
 
@@ -42,6 +44,32 @@ class FlowSummary(BaseModel):
     name: str | None = None
     kind: str = "data"
 
+
+
+def _short(v: Any, limit: int = 60) -> str | None:
+    if v is None:
+        return None
+    text = str(v)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def profile(df: Any) -> list[dict[str, Any]]:
+    """Profil kolumn na całych danych (nie tylko na podglądzie): braki, różne wartości, min, max."""
+    out = []
+    for name in df.columns:
+        col = df.get_column(name)
+        item: dict[str, Any] = {"name": name, "nulls": col.null_count(), "distinct": None, "min": None, "max": None}
+        try:
+            item["distinct"] = col.drop_nulls().n_unique()
+        except Exception:  # noqa: BLE001 - typy zagnieżdżone
+            pass
+        if col.dtype.is_numeric() or col.dtype.is_temporal() or col.dtype == pl.String or col.dtype == pl.Boolean:
+            try:
+                item["min"], item["max"] = _short(col.min()), _short(col.max())
+            except Exception:  # noqa: BLE001
+                pass
+        out.append(item)
+    return out
 
 def create_app(
     flows_dir: str | Path | None = None,
@@ -263,9 +291,13 @@ def create_app(
         return {"problems": [{"node": p.node, "message": p.message} for p in engine.validate(flow, store)]}
 
     @app.post("/api/run")
-    def run(flow: Flow) -> dict[str, Any]:
+    def run(flow: Flow, dry_run: bool = False) -> dict[str, Any]:
+        """Przebieg w edytorze; ``dry_run`` = podgląd bez zapisu do celów."""
         try:
-            result = engine.run(flow, keep_outputs=True, connections=store, flows_dir=flows, state=jobs)
+            result = engine.run(
+                flow, keep_outputs=True, connections=store, flows_dir=flows, state=jobs,
+                dry_run=dry_run and flow.kind == "data",
+            )
         except engine.FlowInvalid as e:
             return {
                 "ok": False,
@@ -278,6 +310,7 @@ def create_app(
                 "columns": [{"name": n, "type": str(t)} for n, t in df.schema.items()],
                 "rows": json.loads(df.head(PREVIEW_ROWS).write_json()),
                 "total": df.height,
+                "profile": profile(df),
             }
             for ref, df in result.outputs.items()
         }
