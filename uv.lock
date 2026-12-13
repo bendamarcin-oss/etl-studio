@@ -254,6 +254,7 @@ dependencies = [
     { name = "sqlalchemy" },
     { name = "tzdata" },
     { name = "uvicorn", extra = ["standard"] },
+    { name = "xlsxwriter" },
 ]
 
 [package.dev-dependencies]
@@ -261,7 +262,6 @@ dev = [
     { name = "httpx" },
     { name = "pytest" },
     { name = "respx" },
-    { name = "xlsxwriter" },
 ]
 
 [package.metadata]
@@ -281,6 +281,7 @@ requires-dist = [
     { name = "sqlalchemy", specifier = ">=2.1.10" },
     { name = "tzdata", specifier = ">=2026.6" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.56.0" },
+    { name = "xlsxwriter", specifier = ">=3.3.5" },
 ]
 
 [package.metadata.requires-dev]
@@ -288,7 +289,6 @@ dev = [
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "respx", specifier = ">=0.23.1" },
-    { name = "xlsxwriter", specifier = ">=3.3.5" },
 ]
 
 [[package]]

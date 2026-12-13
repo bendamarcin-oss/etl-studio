@@ -32,11 +32,11 @@ import { EdgePanel, ParametersPanel } from './FlowPanels'
 import { FlowsHome } from './FlowsHome'
 import { NotificationsPanel } from './NotificationsPanel'
 import { RunsPanel } from './RunsPanel'
+import { DRAG_TYPE, Palette } from './Palette'
 import { ComponentsContext, EtlNode } from './EtlNode'
 import { nextNodeId, toCanvas, toFlow, type EtlEdge, type EtlNode as EtlNodeType } from './convert'
 
 const nodeTypes = { etl: EtlNode }
-const DRAG_TYPE = 'application/etl-component'
 const CATEGORIES: Record<FlowKind, { key: Category; label: string }[]> = {
   data: [
     { key: 'source', label: 'Źródła' },
@@ -202,18 +202,33 @@ function Editor() {
     invalidate()
   }
 
+  const addNode = useCallback(
+    (type: string, position?: { x: number; y: number }) => {
+      const id = nextNodeId(type, new Set(nodes.map((n) => n.id)))
+      if (!position) {
+        // Dwuklik w palecie: środek widocznej kanwy, z przesunięciem, żeby kolejne węzły się nie nakładały.
+        const box = document.querySelector('.canvas')?.getBoundingClientRect()
+        const center = box ? { x: box.left + box.width / 2, y: box.top + box.height / 2 } : { x: 400, y: 300 }
+        const p = screenToFlowPosition(center)
+        const shift = (nodes.length % 6) * 24
+        position = { x: p.x - 80 + shift, y: p.y - 30 + shift }
+      }
+      setNodes((nds) => [...nds, { id, type: 'etl', position: position!, data: { type, config: {} } }])
+      selectNode(id)
+      invalidate()
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [screenToFlowPosition, nodes, setNodes, invalidate],
+  )
+
   const onDrop = useCallback(
     (event: DragEvent) => {
       event.preventDefault()
       const type = event.dataTransfer.getData(DRAG_TYPE)
       if (!type) return
-      const position = screenToFlowPosition({ x: event.clientX, y: event.clientY })
-      const id = nextNodeId(type, new Set(nodes.map((n) => n.id)))
-      setNodes((nds) => [...nds, { id, type: 'etl', position, data: { type, config: {} } }])
-      selectNode(id)
-      invalidate()
+      addNode(type, screenToFlowPosition({ x: event.clientX, y: event.clientY }))
     },
-    [screenToFlowPosition, nodes, setNodes, invalidate],
+    [screenToFlowPosition, addNode],
   )
 
   const updateConfig = (id: string, config: Record<string, unknown>) => {
@@ -443,51 +458,39 @@ function Editor() {
         </div>
 
         <aside className="palette">
-          {CATEGORIES[flowKind].map((cat) => (
-            <section key={cat.key}>
-              <h3>{cat.label}</h3>
-              {components
-                .filter((c) => c.category === cat.key)
-                .map((c) => (
+          <Palette
+            components={components}
+            categories={CATEGORIES[flowKind]}
+            onAdd={(type) => addNode(type)}
+            connectionCount={Object.keys(connections).length}
+            connections={
+              <section>
+                {Object.keys(connections).length === 0 && (
+                  <p className="hint">Brak połączeń. Dodaj połączenie z bazą SQL, API (HTTP) albo pocztą (SMTP).</p>
+                )}
+                {Object.entries(connections).map(([name, c]) => (
                   <div
-                    key={c.type}
-                    className={`palette-item cat-${c.category}`}
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData(DRAG_TYPE, c.type)
-                      e.dataTransfer.effectAllowed = 'move'
-                    }}
-                    title={c.description || c.type}
+                    key={name}
+                    className={`conn-item ${editingConn?.name === name ? 'active' : ''}`}
+                    onClick={() => openConnection({ name, data: c, isNew: false })}
                   >
-                    {c.title}
+                    <span className="conn-kind">{c.kind.toUpperCase()}</span> {name}
                   </div>
                 ))}
-            </section>
-          ))}
-          <section>
-            <h3>Połączenia</h3>
-            {Object.entries(connections).map(([name, c]) => (
-              <div
-                key={name}
-                className={`conn-item ${editingConn?.name === name ? 'active' : ''}`}
-                onClick={() => openConnection({ name, data: c, isNew: false })}
-              >
-                <span className="conn-kind">{c.kind.toUpperCase()}</span> {name}
-              </div>
-            ))}
-            <div className="button-row">
-              <button onClick={() => openConnection({ name: '', data: { kind: 'sql', dialect: 'postgresql' }, isNew: true })}>
-                + SQL
-              </button>
-              <button onClick={() => openConnection({ name: '', data: { kind: 'http', auth: 'none' }, isNew: true })}>
-                + HTTP
-              </button>
-              <button onClick={() => openConnection({ name: '', data: { kind: 'smtp', port: 587, security: 'starttls' }, isNew: true })}>
-                + SMTP
-              </button>
-            </div>
-          </section>
-          <p className="hint">Przeciągnij komponent na kanwę, połącz porty, kliknij węzeł, żeby go skonfigurować.</p>
+                <div className="button-row">
+                  <button onClick={() => openConnection({ name: '', data: { kind: 'sql', dialect: 'postgresql' }, isNew: true })}>
+                    + SQL
+                  </button>
+                  <button onClick={() => openConnection({ name: '', data: { kind: 'http', auth: 'none' }, isNew: true })}>
+                    + HTTP
+                  </button>
+                  <button onClick={() => openConnection({ name: '', data: { kind: 'smtp', port: 587, security: 'starttls' }, isNew: true })}>
+                    + SMTP
+                  </button>
+                </div>
+              </section>
+            }
+          />
         </aside>
 
         <main className="canvas" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>

@@ -31,12 +31,54 @@ class CsvTarget(Component):
     inputs = ("in",)
 
     class Config(BaseModel):
-        path: str
-        separator: str = ","
+        path: str = Field(title="Plik")
+        separator: str = Field(",", title="Separator", description="; dla polskiego Excela")
+        bom: bool = Field(False, title="Dla Excela (UTF-8 z BOM)", description="Excel poprawnie pokaże polskie znaki")
 
     def execute(self, inputs):
-        _ensure_parent(self.config.path)
-        inputs["in"].collect().write_csv(self.config.path, separator=self.config.separator)
+        c = self.config
+        _ensure_parent(c.path)
+        inputs["in"].collect().write_csv(c.path, separator=c.separator, include_bom=c.bom)
+        return {}
+
+
+@register
+class ExcelTarget(Component):
+    type = "target.excel"
+    category = Category.TARGET
+    title = "Zapis do Excela"
+    description = "Zapisuje dane jako arkusz .xlsx (tabela z filtrem, dopasowane szerokości kolumn)."
+    inputs = ("in",)
+
+    class Config(BaseModel):
+        path: str = Field(title="Plik .xlsx", description=r"np. D:\raporty\kursy_${data_do}.xlsx")
+        sheet: str = Field("Dane", title="Arkusz", min_length=1, max_length=31)
+        if_exists: Literal["replace_file", "replace_sheet"] = Field(
+            "replace_file", title="Gdy plik istnieje",
+            description="replace_file: nowy plik; replace_sheet: podmień tylko ten arkusz, pozostałe zostaw",
+        )
+        decimals: int = Field(4, ge=0, le=10, title="Miejsca po przecinku (liczby)")
+        freeze_header: bool = Field(True, title="Zablokuj wiersz nagłówków")
+
+    def execute(self, inputs):
+        import xlsxwriter
+
+        c = self.config
+        df = inputs["in"].collect()
+        path = Path(c.path)
+        sheets: dict[str, pl.DataFrame] = {}
+        if c.if_exists == "replace_sheet" and path.is_file():
+            # Pozostałe arkusze przepisujemy w tej samej kolejności (dane zostają, formatowanie jest domyślne).
+            sheets = dict(pl.read_excel(path, sheet_id=0, raise_if_empty=False))
+        sheets[c.sheet] = df
+        _ensure_parent(c.path)
+        with xlsxwriter.Workbook(str(path)) as wb:
+            for name, d in sheets.items():
+                d.write_excel(
+                    wb, worksheet=name, autofit=True, float_precision=c.decimals,
+                    freeze_panes="A2" if c.freeze_header and name == c.sheet else None,
+                    table_style="Table Style Light 9",
+                )
         return {}
 
 

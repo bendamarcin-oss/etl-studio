@@ -1,0 +1,64 @@
+{
+  "id": "folder_excel_plik",
+  "name": "Folder: import pliku i archiwizacja",
+  "kind": "control",
+  "parameters": {
+    "plik": "",
+    "wejscie": "D:\\ETL\\wejscie",
+    "archiwum": "D:\\ETL\\archiwum",
+    "bledy": "D:\\ETL\\bledy",
+    "baza": "D:\\ETL\\dane\\import.sqlite"
+  },
+  "nodes": [
+    {
+      "id": "import",
+      "type": "task.run_flow",
+      "position": {
+        "x": 40,
+        "y": 160
+      },
+      "config": {
+        "flow": "folder_excel_import",
+        "rows_variable": "wiersze"
+      }
+    },
+    {
+      "id": "do_archiwum",
+      "type": "task.file",
+      "position": {
+        "x": 340,
+        "y": 60
+      },
+      "config": {
+        "operation": "move",
+        "source": "${plik}",
+        "target": "${archiwum}",
+        "add_timestamp": true
+      }
+    },
+    {
+      "id": "do_bledow",
+      "type": "task.file",
+      "position": {
+        "x": 340,
+        "y": 260
+      },
+      "config": {
+        "operation": "move",
+        "source": "${plik}",
+        "target": "${bledy}",
+        "add_timestamp": true
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "import.ok",
+      "to": "do_archiwum.in"
+    },
+    {
+      "from": "import.error",
+      "to": "do_bledow.in"
+    }
+  ]
+}

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import glob
 import logging
-
 import time
+from pathlib import Path
 from typing import Any, Literal
 
 import httpx
@@ -17,6 +18,42 @@ from ..registry import register
 
 
 log = logging.getLogger("etl_studio.components")
+
+
+def expand_files(pattern: str) -> list[Path]:
+    """Plik albo wzorzec (*, ?, ** dla podkatalogów) -> lista plików, po nazwie."""
+    if Path(pattern).is_file():
+        return [Path(pattern)]
+    return [Path(p) for p in sorted(glob.glob(pattern, recursive=True)) if Path(p).is_file()]
+
+
+def file_column_field():
+    return Field(
+        None, title="Kolumna z nazwą pliku", description="Np. plik: dodaje kolumnę z nazwą pliku, z którego pochodzi wiersz"
+    )
+
+
+def empty_if_none_field():
+    return Field(False, title="Brak plików = brak danych", description="Bez zaznaczenia brak pasujących plików jest błędem")
+
+
+def read_files(pattern: str, read, file_column: str | None, empty_if_none: bool) -> pl.LazyFrame:
+    """Czyta jeden albo wiele plików i skleja je (brakujące kolumny = NULL)."""
+    files = expand_files(pattern)
+    if not files:
+        if empty_if_none:
+            log.info("    brak plików pasujących do %s", pattern)
+            return pl.LazyFrame()
+        raise FileNotFoundError(f"Brak plików pasujących do {pattern}")
+    frames = []
+    for f in files:
+        lf = read(str(f))
+        if file_column:
+            lf = lf.with_columns(pl.lit(f.name).alias(file_column))
+        frames.append(lf)
+    if len(files) > 1:
+        log.info("    wczytano %d plików z %s", len(files), pattern)
+    return frames[0] if len(frames) == 1 else pl.concat(frames, how="diagonal_relaxed")
 
 @register
 class InlineSource(Component):
@@ -38,17 +75,28 @@ class ExcelSource(Component):
     type = "source.excel"
     category = Category.SOURCE
     title = "Plik Excel"
+    description = "Czyta arkusz z pliku .xlsx; wzorzec (np. D:\\wejscie\\*.xlsx) skleja wiele plików."
     outputs = ("out",)
 
     class Config(BaseModel):
-        path: str = Field(title="Ścieżka do pliku .xlsx")
+        path: str = Field(title="Plik albo wzorzec", description=r"np. D:\dane\raport.xlsx albo D:\wejscie\*.xlsx")
         sheet_name: str | None = Field(None, title="Arkusz", description="Puste = pierwszy arkusz")
         has_header: bool = Field(True, title="Pierwszy wiersz to nagłówki")
+        skip_rows: int = Field(0, ge=0, title="Pomiń wiersze na górze", description="Np. 3, gdy nagłówki są w 4. wierszu")
+        file_column: str | None = file_column_field()
+        empty_if_none: bool = empty_if_none_field()
 
     def execute(self, inputs):
         c = self.config
-        df = pl.read_excel(c.path, sheet_name=c.sheet_name, has_header=c.has_header)
-        return {"out": df.lazy()}
+
+        def read(path: str) -> pl.LazyFrame:
+            options = {"header_row": c.skip_rows} if c.skip_rows else None
+            if options and not c.has_header:
+                options = {"header_row": None, "skip_rows": c.skip_rows}
+            df = pl.read_excel(path, sheet_name=c.sheet_name, has_header=c.has_header, read_options=options)
+            return df.lazy()
+
+        return {"out": read_files(c.path, read, c.file_column, c.empty_if_none)}
 
 
 @register
@@ -56,21 +104,24 @@ class CsvSource(Component):
     type = "source.csv"
     category = Category.SOURCE
     title = "Plik CSV"
+    description = "Czyta plik CSV; wzorzec (np. D:\\wejscie\\*.csv) skleja wiele plików."
     outputs = ("out",)
 
     class Config(BaseModel):
-        path: str
-        separator: str = ","
-        has_header: bool = True
-        encoding: Literal["utf8", "utf8-lossy"] = "utf8"
+        path: str = Field(title="Plik albo wzorzec", description=r"np. D:\dane\plik.csv albo D:\wejscie\*.csv")
+        separator: str = Field(",", title="Separator", description="Np. , albo ; (pliki z polskiego Excela)")
+        has_header: bool = Field(True, title="Pierwszy wiersz to nagłówki")
+        encoding: Literal["utf8", "utf8-lossy"] = Field("utf8", title="Kodowanie")
+        file_column: str | None = file_column_field()
+        empty_if_none: bool = empty_if_none_field()
 
     def execute(self, inputs):
         c = self.config
-        return {
-            "out": pl.scan_csv(
-                c.path, separator=c.separator, has_header=c.has_header, encoding=c.encoding
-            )
-        }
+
+        def read(path: str) -> pl.LazyFrame:
+            return pl.scan_csv(path, separator=c.separator, has_header=c.has_header, encoding=c.encoding)
+
+        return {"out": read_files(c.path, read, c.file_column, c.empty_if_none)}
 
 
 class Pagination(BaseModel):
