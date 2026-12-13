@@ -1,0 +1,62 @@
+{
+  "id": "folder_excel",
+  "name": "Folder: import wszystkich plików Excel",
+  "kind": "control",
+  "parameters": {
+    "wejscie": "D:\\ETL\\wejscie",
+    "archiwum": "D:\\ETL\\archiwum",
+    "bledy": "D:\\ETL\\bledy",
+    "baza": "D:\\ETL\\dane\\import.sqlite"
+  },
+  "nodes": [
+    {
+      "id": "katalogi",
+      "type": "task.file",
+      "position": {
+        "x": 40,
+        "y": 160
+      },
+      "config": {
+        "operation": "mkdir",
+        "source": "${archiwum}"
+      }
+    },
+    {
+      "id": "katalog_bledow",
+      "type": "task.file",
+      "position": {
+        "x": 320,
+        "y": 160
+      },
+      "config": {
+        "operation": "mkdir",
+        "source": "${bledy}"
+      }
+    },
+    {
+      "id": "pliki",
+      "type": "task.foreach",
+      "position": {
+        "x": 600,
+        "y": 160
+      },
+      "config": {
+        "source": "files",
+        "pattern": "${wejscie}/*.xlsx",
+        "variable": "plik",
+        "flow": "folder_excel_plik",
+        "stop_on_error": false
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "katalogi.ok",
+      "to": "katalog_bledow.in"
+    },
+    {
+      "from": "katalog_bledow.ok",
+      "to": "pliki.in"
+    }
+  ]
+}

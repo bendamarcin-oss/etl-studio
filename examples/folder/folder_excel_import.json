@@ -1,0 +1,42 @@
+{
+  "id": "folder_excel_import",
+  "name": "Folder: import jednego pliku Excel",
+  "kind": "data",
+  "parameters": {
+    "plik": "D:\\ETL\\wejscie\\przyklad.xlsx",
+    "baza": "D:\\ETL\\dane\\import.sqlite"
+  },
+  "nodes": [
+    {
+      "id": "excel",
+      "type": "source.excel",
+      "position": {
+        "x": 40,
+        "y": 120
+      },
+      "config": {
+        "path": "${plik}",
+        "file_column": "plik"
+      }
+    },
+    {
+      "id": "baza",
+      "type": "target.sqlite",
+      "position": {
+        "x": 340,
+        "y": 120
+      },
+      "config": {
+        "database": "${baza}",
+        "table": "import_excel",
+        "mode": "append"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "excel.out",
+      "to": "baza.in"
+    }
+  ]
+}

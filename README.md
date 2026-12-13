@@ -51,6 +51,11 @@ W **Edytorze** nazwę zmienia się na pasku; obok widać, czy są niezapisane zm
 komunikaty pojawiają się w dymkach w prawym dolnym rogu. Identyfikator (nazwę pliku) ustala się
 w panelu „Przepływ” po prawej przed pierwszym zapisem.
 
+**Paleta** po lewej ma zakładki „Komponenty” i „Połączenia”. Wyszukiwarka (**Ctrl+K** albo `/`) nie zwraca
+uwagi na wielkość liter ani polskie znaki („zlacz” znajdzie „Złączenie”), **Enter** dodaje pierwszy wynik,
+**Esc** czyści pole. Sekcje zwija się kliknięciem nagłówka (stan jest zapamiętywany). Komponent dodaje się
+przeciągnięciem na kanwę albo dwuklikiem (trafia na środek widoku).
+
 ## Rozwój edytora
 
 Kod edytora jest w `web/` (wymaga Node.js 22+). Tryb deweloperski: `uv run etl-studio-server`
@@ -92,8 +97,8 @@ Przepływ to graf: `nodes` (komponent + konfiguracja + pozycja na kanwie) i `edg
 | Typ | Kategoria | Porty |
 | --- | --- | --- |
 | `source.inline` | źródło | → out |
-| `source.csv` | źródło | → out |
-| `source.excel` | źródło (arkusz .xlsx) | → out |
+| `source.csv` | źródło; plik albo wzorzec (`D:\wejscie\*.csv`) sklejający wiele plików, kolumna z nazwą pliku | → out |
+| `source.excel` | źródło (arkusz .xlsx); wzorzec jak wyżej, „Pomiń wiersze na górze” dla nagłówków niżej | → out |
 | `source.rest` | źródło (paginacja page/cursor, ponowienia przy 429/5xx, opcjonalne połączenie HTTP) | → out |
 | `source.web` | źródło (selektory CSS, link „następna strona”, opcjonalnie renderowanie JavaScriptu, połączenie HTTP) | → out |
 | `source.sql` | źródło (tabela albo zapytanie, połączenie SQL) | → out |
@@ -108,7 +113,8 @@ Przepływ to graf: `nodes` (komponent + konfiguracja + pozycja na kanwie) i `edg
 | `transform.lookup` | dopisanie kolumn z referencji po kluczu, jak Lookup w SSIS | in, ref → match, no_match |
 | `transform.union` | scalanie 2–4 wejść, brakujące kolumny jako NULL | in1, in2, in3?, in4? → out |
 | `transform.cast` | konwersja typów: liczby z przecinkiem, daty z formatem | in → out |
-| `target.csv`, `target.parquet` | cel | in → |
+| `target.csv`, `target.parquet` | cel (CSV: opcja „Dla Excela”, czyli UTF-8 z BOM) | in → |
+| `target.excel` | cel .xlsx: tabela z filtrem, szerokości kolumn, zablokowany nagłówek; nowy plik albo podmiana jednego arkusza | in → |
 | `target.sql` | cel (append/replace/upsert po kluczu, tworzy tabelę, połączenie SQL) | in → |
 | `target.sqlite` | cel bez połączenia, do szybkich testów | in → |
 
@@ -185,6 +191,21 @@ Uruchamiany przepływ dostaje wszystkie bieżące zmienne. Pętla ustawia `${ele
 `Exchange.Kursy_walut_stg` (upsert po walucie i dacie) i agregaty MIN/MAX/AVG po kodzie waluty do
 `Exchange.Kursy_walut_agg`. Przepływ sterowania `nbp_kursy` najpierw tworzy schemat i tabele (jeśli ich
 nie ma), potem uruchamia przepływ danych `nbp_kursy_b`. Wymaga połączenia SQL o nazwie `EXCH`.
+
+## Przykład: import folderu z plikami Excel
+
+`examples/folder/` (skopiuj trzy pliki do `flows\`):
+
+- `folder_excel`: tworzy katalogi archiwum i błędów, potem pętla po `${wejscie}/*.xlsx`.
+- `folder_excel_plik`: importuje jeden plik; po sukcesie przenosi go do `${archiwum}`, po błędzie do `${bledy}`
+  (z datą i godziną w nazwie). Pętla przechodzi dalej, a na końcu zgłasza, ile plików się nie udało.
+- `folder_excel_import`: przepływ danych `Plik Excel (${plik})` → `Tabela SQLite (${baza})` z kolumną `plik`.
+  Cel podmień na „Tabela SQL” ze swoim połączeniem.
+
+Parametry domyślne to `D:\ETL\wejscie`, `D:\ETL\archiwum`, `D:\ETL\bledy`. Ustaw harmonogram na
+`folder_excel`, np. co 15 minut, a pliki wrzucane do folderu będą wczytywane i odkładane do archiwum.
+Jeśli wszystkie pliki mają wejść jednym przebiegiem (bez archiwizacji po jednym), wystarczy wzorzec
+w samym źródle „Plik Excel”.
 
 ## Podgląd danych w edytorze
 

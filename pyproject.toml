@@ -20,6 +20,7 @@ dependencies = [
     "sqlalchemy>=2.1.10",
     "tzdata>=2026.6",
     "uvicorn[standard]>=0.56.0",
+    "xlsxwriter>=3.3.5",
 ]
 
 [project.scripts]
@@ -36,5 +37,4 @@ dev = [
     "httpx>=0.29.0",
     "pytest>=9.2.0",
     "respx>=0.23.1",
-    "xlsxwriter>=3.3.5",
 ]

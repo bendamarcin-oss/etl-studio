@@ -6,6 +6,7 @@ import glob
 import re
 import shutil
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -206,6 +207,10 @@ class FileTask(Task):
         source: str = Field(title="Źródło", description=r"Plik albo wzorzec, np. D:\wejscie\*.csv (dla mkdir: katalog)")
         target: str | None = Field(None, title="Katalog docelowy", description="Dla copy i move")
         fail_if_none: bool = Field(False, title="Błąd, gdy brak plików")
+        add_timestamp: bool = Field(
+            False, title="Dopisz datę i godzinę do nazwy",
+            description="Dla copy i move, np. raport_20261214_0830.xlsx (archiwum bez nadpisywania)",
+        )
 
     def run(self, ctx: TaskContext) -> str | None:
         c = self.config
@@ -214,18 +219,25 @@ class FileTask(Task):
             return f"katalog {c.source}"
         if c.operation in ("copy", "move") and not c.target:
             raise ValueError("Podaj katalog docelowy")
-        files = [Path(p) for p in sorted(glob.glob(c.source, recursive=True)) if Path(p).is_file()]
+        from .sources import expand_files
+
+        files = expand_files(c.source)
         if not files and c.fail_if_none:
             raise FileNotFoundError(f"Brak plików pasujących do {c.source}")
         if c.target:
             Path(c.target).mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("_%Y%m%d_%H%M%S")
         for f in files:
-            if c.operation == "copy":
-                shutil.copy2(f, Path(c.target) / f.name)  # type: ignore[arg-type]
-            elif c.operation == "move":
-                shutil.move(str(f), str(Path(c.target) / f.name))  # type: ignore[arg-type]
-            else:
+            if c.operation == "delete":
                 f.unlink()
+                continue
+            dest = Path(c.target) / (f"{f.stem}{stamp}{f.suffix}" if c.add_timestamp else f.name)  # type: ignore[arg-type]
+            if c.operation == "copy":
+                shutil.copy2(f, dest)
+            else:
+                if dest.exists():
+                    dest.unlink()  # na Windows przeniesienie na istniejący plik kończy się błędem
+                shutil.move(str(f), str(dest))
         verb = {"copy": "skopiowano", "move": "przeniesiono", "delete": "usunięto"}[c.operation]
         return f"{verb} {len(files)} plików"
 

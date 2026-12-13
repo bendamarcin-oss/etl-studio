@@ -39,6 +39,14 @@ input.narrow { width: 140px; }
   padding: 6px 10px; margin-bottom: 6px; border: 1px solid var(--border); border-left-width: 4px;
   border-radius: 6px; background: #fff; cursor: grab;
 }
+.palette-item small { display: block; color: #57606a; font-size: 11px; margin-top: 2px; }
+.palette-tabs { display: flex; margin: -4px 0 10px; border-bottom: 1px solid var(--border); }
+.palette-tabs button { flex: 1; background: none; border: none; border-bottom: 2px solid transparent; padding: 6px 2px; cursor: pointer; color: #57606a; font-size: 12px; }
+.palette-tabs button.active { border-bottom-color: var(--source); color: #1f2328; font-weight: 600; }
+.palette-search { width: 100%; margin-bottom: 4px; }
+.palette h3.palette-section { cursor: pointer; user-select: none; display: flex; align-items: center; gap: 4px; }
+.palette h3.palette-section .chevron { width: 10px; }
+.palette h3.palette-section .count { margin-left: auto; font-weight: 400; background: #eaeef2; border-radius: 8px; padding: 0 6px; letter-spacing: 0; }
 .palette-item.cat-source { border-left-color: var(--source); }
 .palette-item.cat-transform { border-left-color: var(--transform); }
 .palette-item.cat-target { border-left-color: var(--target); }
