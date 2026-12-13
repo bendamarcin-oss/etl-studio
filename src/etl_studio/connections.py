@@ -1,21 +1,29 @@
 """Menedżer połączeń: dane dostępu zapisane raz i używane w wielu przepływach.
 
-Sekrety (hasła, tokeny) są szyfrowane kluczem Fernet z ``ETL_SECRET_KEY`` albo
-z pliku ``.secret.key`` tworzonego automatycznie obok pliku połączeń.
+Sekrety (hasła, tokeny) trafiają do Menedżera poświadczeń Windows (biblioteka keyring),
+a w pliku połączeń zostaje tylko znacznik. Na innych systemach, albo z ``ETL_SECRETS=file``,
+są szyfrowane kluczem Fernet z ``ETL_SECRET_KEY`` albo z pliku ``.secret.key`` obok pliku połączeń.
+Sekrety zapisane wcześniej w pliku są przenoszone do Menedżera przy starcie (``migrate_secrets``).
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Annotated, Any, Literal, Union
 
 from cryptography.fernet import Fernet, InvalidToken
 from pydantic import BaseModel, Field, TypeAdapter
 
+log = logging.getLogger("etl_studio.connections")
+
 MASK = "********"
+VAULT_REF = "@credman"  # sekret jest w Menedżerze poświadczeń Windows
+VAULT_SERVICE = "ETL Studio"
 SECRET_FIELDS = ("password", "token", "api_key")
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
@@ -211,13 +219,42 @@ def connection_schemas() -> dict[str, Any]:
     }
 
 
-class ConnectionStore:
-    """Połączenia w pliku JSON, sekrety zaszyfrowane."""
+def default_secrets_backend() -> str:
+    """``vault`` (Menedżer poświadczeń Windows) albo ``file`` (szyfrowanie kluczem z pliku)."""
+    choice = os.environ.get("ETL_SECRETS", "").strip().lower()
+    if choice in ("vault", "file"):
+        return choice
+    return "vault" if sys.platform == "win32" else "file"
 
-    def __init__(self, path: str | Path, key: str | bytes | None = None):
+
+class ConnectionStore:
+    """Połączenia w pliku JSON; sekrety w Menedżerze poświadczeń Windows albo zaszyfrowane w pliku."""
+
+    def __init__(
+        self, path: str | Path, key: str | bytes | None = None, secrets: str | None = None, vault: Any = None
+    ):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._fernet = Fernet(key or os.environ.get("ETL_SECRET_KEY") or self._key_file())
+        self._key = key
+        self._fernet_obj: Fernet | None = None
+        self.secrets = secrets or default_secrets_backend()
+        # ``vault``: obiekt z get_password/set_password/delete_password (domyślnie moduł keyring).
+        self._vault = vault
+
+    @property
+    def vault(self):
+        if self._vault is None:
+            import keyring
+
+            self._vault = keyring
+        return self._vault
+
+    @property
+    def _fernet(self) -> Fernet:
+        # Klucz (i plik .secret.key) jest potrzebny tylko w trybie „file” albo do odczytu starych sekretów.
+        if self._fernet_obj is None:
+            self._fernet_obj = Fernet(self._key or os.environ.get("ETL_SECRET_KEY") or self._key_file())
+        return self._fernet_obj
 
     def _key_file(self) -> bytes:
         kf = self.path.parent / ".secret.key"
@@ -225,6 +262,13 @@ class ConnectionStore:
             kf.write_bytes(Fernet.generate_key())
             kf.chmod(0o600)
         return kf.read_bytes().strip()
+
+    @staticmethod
+    def vault_user(name: str, field: str) -> str:
+        return f"{name}:{field}"
+
+    def describe_secrets(self) -> str:
+        return "Menedżer poświadczeń Windows" if self.secrets == "vault" else "plik zaszyfrowany kluczem (.etl/.secret.key)"
 
     def _read(self) -> dict[str, dict[str, Any]]:
         if not self.path.exists():
@@ -239,6 +283,32 @@ class ConnectionStore:
     def names(self) -> list[str]:
         return sorted(self._read())
 
+    def _reveal(self, name: str, field: str, stored: str) -> str:
+        if stored == VAULT_REF:
+            value = self.vault.get_password(VAULT_SERVICE, self.vault_user(name, field))
+            if value is None:
+                raise ValueError(
+                    f"Brak sekretu {field!r} połączenia {name!r} w Menedżerze poświadczeń Windows "
+                    "(wpisz go ponownie w edytorze połączenia)"
+                )
+            return value
+        try:
+            return self._fernet.decrypt(stored.encode()).decode()
+        except InvalidToken:
+            raise ValueError(f"Nie można odszyfrować sekretu połączenia {name!r} (inny klucz?)") from None
+
+    def _protect(self, name: str, field: str, value: str) -> str:
+        if self.secrets == "vault":
+            self.vault.set_password(VAULT_SERVICE, self.vault_user(name, field), value)
+            return VAULT_REF
+        return self._fernet.encrypt(value.encode()).decode()
+
+    def _forget(self, name: str, field: str) -> None:
+        try:
+            self.vault.delete_password(VAULT_SERVICE, self.vault_user(name, field))
+        except Exception:  # noqa: BLE001 - brak wpisu albo brak Menedżera
+            pass
+
     def get(self, name: str) -> SqlConnection | HttpConnection | SmtpConnection:
         raw = self._read().get(name)
         if raw is None:
@@ -246,10 +316,7 @@ class ConnectionStore:
         raw = dict(raw)
         for f in SECRET_FIELDS:
             if raw.get(f):
-                try:
-                    raw[f] = self._fernet.decrypt(raw[f].encode()).decode()
-                except InvalidToken:
-                    raise ValueError(f"Nie można odszyfrować sekretu połączenia {name!r} (inny klucz?)") from None
+                raw[f] = self._reveal(name, f, raw[f])
         return _adapter.validate_python(raw)
 
     def list_masked(self) -> dict[str, dict[str, Any]]:
@@ -269,17 +336,40 @@ class ConnectionStore:
                 data[f] = old.get(f)
                 continue
             if data.get(f):
-                data[f] = self._fernet.encrypt(str(data[f]).encode()).decode()
-        # walidacja bez sekretów (te są już zaszyfrowane, ale typ to dalej str)
+                data[f] = self._protect(name, f, str(data[f]))
+            elif old.get(f) == VAULT_REF:
+                self._forget(name, f)  # sekret usunięty w formularzu
+        # walidacja bez sekretów (w pliku jest znacznik albo szyfrogram, typ to dalej str)
         model = _adapter.validate_python(data)
         all_[name] = model.model_dump(exclude_none=True)
         self._write(all_)
 
     def delete(self, name: str) -> None:
         all_ = self._read()
-        if all_.pop(name, None) is None:
+        raw = all_.pop(name, None)
+        if raw is None:
             raise KeyError(f"Nie ma połączenia {name!r}")
+        for f in SECRET_FIELDS:
+            if raw.get(f) == VAULT_REF:
+                self._forget(name, f)
         self._write(all_)
+
+    def migrate_secrets(self) -> int:
+        """Tryb „vault”: przenosi sekrety zaszyfrowane w pliku do Menedżera poświadczeń. Zwraca ich liczbę."""
+        if self.secrets != "vault":
+            return 0
+        all_ = self._read()
+        moved = 0
+        for name, raw in all_.items():
+            for f in SECRET_FIELDS:
+                stored = raw.get(f)
+                if stored and stored != VAULT_REF:
+                    raw[f] = self._protect(name, f, self._reveal(name, f, stored))
+                    moved += 1
+        if moved:
+            self._write(all_)
+            log.info("Przeniesiono %d sekretów połączeń do Menedżera poświadczeń Windows", moved)
+        return moved
 
 
 class RunContext:

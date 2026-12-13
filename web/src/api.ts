@@ -152,6 +152,7 @@ export const api = {
   deleteSchedule: (flowId: string) => call<{ ok: boolean }>('DELETE', `/api/flows/${encodeURIComponent(flowId)}/schedule`),
   connectionTypes: () => call<Record<string, Record<string, unknown>>>('GET', '/api/connection-types'),
   connections: () => call<Record<string, ConnectionData>>('GET', '/api/connections'),
+  secrets: () => call<{ backend: 'vault' | 'file'; description: string }>('GET', '/api/secrets'),
   saveConnection: (name: string, data: ConnectionData) =>
     call<ConnectionData>('PUT', `/api/connections/${encodeURIComponent(name)}`, data),
   deleteConnection: (name: string) => call<{ ok: boolean }>('DELETE', `/api/connections/${encodeURIComponent(name)}`),

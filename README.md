@@ -132,9 +132,18 @@ zainstalowany Chrome albo Edge (na Windows Edge jest zawsze, więc zwykle nic ni
 
 Dane dostępu do baz (`sql`: PostgreSQL, SQL Server, SQLite) i API/stron (`http`: adres bazowy,
 bearer, basic, klucz API) zapisuje się raz w panelu „Połączenia” i wskazuje w komponentach.
-Plik: `<katalog przepływów>/.etl/connections.json`. Hasła i tokeny są szyfrowane kluczem
-z `ETL_SECRET_KEY` albo z pliku `.etl/.secret.key` (tworzony automatycznie, chroń go jak hasło).
-API zwraca sekrety jako `********`.
+Plik: `<katalog przepływów>/.etl/connections.json`. API zwraca sekrety jako `********`.
+
+**Hasła i tokeny na Windows** trafiają do **Menedżera poświadczeń Windows** (Panel sterowania →
+Menedżer poświadczeń → Poświadczenia systemu Windows → Poświadczenia ogólne, wpisy „ETL Studio” i
+`<połączenie>:<pole>@ETL Studio`). W `connections.json` zostaje tylko znacznik `@credman`. Sekrety są
+przypisane do konta Windows, więc serwer (także z autostartu) musi działać na tym samym koncie.
+Przy starcie serwer sam przenosi do Menedżera hasła zapisane wcześniej w pliku. Gdy wszystkie połączenia
+działają, plik `.etl/.secret.key` nie jest już potrzebny.
+
+Na innych systemach, albo z `ETL_SECRETS=file`, sekrety są szyfrowane kluczem z `ETL_SECRET_KEY` albo
+z pliku `.etl/.secret.key` (tworzony automatycznie, chroń go jak hasło). `ETL_SECRETS=vault` wymusza
+magazyn systemowy (biblioteka keyring) także poza Windows.
 
 **SQL Server:** domyślny sterownik to ODBC. Obsługuje logowanie Windows (pole „Logowanie Windows”)
 i nazwane instancje (host `KOMPUTER\SQLEXPRESS`). Wymaga sterownika „ODBC Driver 17/18 for SQL Server”

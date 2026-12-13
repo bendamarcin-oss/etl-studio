@@ -29,6 +29,8 @@ from .notify import NotificationSettings, Notifier
 from .connections import ConnectionStore, connection_schemas
 from .model import Flow
 
+log = logging.getLogger("etl_studio.server")
+
 PREVIEW_ROWS = 1000
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
@@ -82,6 +84,10 @@ def create_app(
     flows = Path(flows_dir or os.environ.get("ETL_FLOWS_DIR", "flows"))
     (flows / ".etl").mkdir(parents=True, exist_ok=True)
     store = ConnectionStore(flows / ".etl" / "connections.json")
+    try:
+        store.migrate_secrets()
+    except Exception as e:  # noqa: BLE001 - sekrety zostają w pliku, połączenia dalej działają
+        log.warning("Nie udało się przenieść sekretów do Menedżera poświadczeń: %s", e)
     db_url = database_url or os.environ.get("ETL_DATABASE_URL") or f"sqlite:///{(flows / '.etl' / 'etl.db').resolve()}"
     jobs = JobStore(db_url)
     notifier = Notifier(flows / ".etl" / "notifications.json", store)
@@ -234,6 +240,10 @@ def create_app(
     @app.get("/api/connection-types")
     def connection_types() -> dict[str, Any]:
         return connection_schemas()
+
+    @app.get("/api/secrets")
+    def secrets_info() -> dict[str, str]:
+        return {"backend": store.secrets, "description": store.describe_secrets()}
 
     @app.get("/api/connections")
     def list_connections() -> dict[str, dict[str, Any]]:
